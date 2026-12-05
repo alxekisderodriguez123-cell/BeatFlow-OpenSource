@@ -102,6 +102,7 @@ interface BeatflowCreatorViewProps {
   deviceQuality: QualityLevel;
   gameSettings: GameSettings;
   scene: BeatflowScene | null;
+  appActive?: boolean;
   onBack: () => void;
   onOpenCommunity: () => void;
   onPlaytestActiveChange?: (active: boolean) => void;
@@ -168,10 +169,13 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
   deviceQuality,
   gameSettings,
   scene,
+  appActive = true,
   onBack,
   onOpenCommunity,
   onPlaytestActiveChange,
 }) => {
+  const appActiveRef = useRef(appActive);
+  appActiveRef.current = appActive;
   const editorRef = useRef<CreatorEditor | null>(null);
   if (!editorRef.current) {
     editorRef.current = new CreatorEditor(
@@ -683,9 +687,16 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
     };
   }, []);
 
+  // Stop Creator music preview immediately on background (keeps paused on foreground return)
+  useEffect(() => {
+    if (!appActive && musicPreviewPlaying) {
+      setMusicPreviewPlaying(false);
+    }
+  }, [appActive, musicPreviewPlaying]);
+
   // Playback Music preview loop (Audio-only, advances blue playhead line on 2D grid)
   useEffect(() => {
-    if (!musicPreviewPlaying) {
+    if (!musicPreviewPlaying || !appActiveRef.current) {
       gridCtrlRef.current?.setPlaybackTime(null, false);
       return;
     }
@@ -699,7 +710,10 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
     const startPreview = async () => {
       const level = editorRef.current!.getLevel();
       const decoded = await ensureCreatorAudioDecoded(level);
-      if (cancelled) return;
+      if (cancelled || !appActiveRef.current) {
+        if (!appActiveRef.current) setMusicPreviewPlaying(false);
+        return;
+      }
 
       usingRealAudio = decoded;
       audioEngine.setMusicVolume(playbackVolume);
@@ -2024,6 +2038,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
           gameSettings={gameSettings}
           startTimeSec={playtestSession.startTimeSec}
           initialVisualOnly={playtestSession.visualOnly}
+          appActive={appActive}
           onExit={() => {
             setPlaytestSession(null);
             // Restore menu/creator palette cleanly on exit

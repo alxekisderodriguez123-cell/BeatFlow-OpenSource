@@ -38,6 +38,7 @@ class BeatflowAudioEngine {
   private userOffsetSec = 0;
 
   private isPlayingState = false;
+  private appInBackground = false;
   private startContextTime = 0;
   private pausedOffset = 0;
   private playbackGeneration = 0;
@@ -76,10 +77,24 @@ class BeatflowAudioEngine {
       this.uiGain.connect(this.ctx.destination);
     }
 
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.appInBackground) {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  public handleAppBackground(): void {
+    this.appInBackground = true;
+    if (this.isPlayingState) {
+      this.pauseMusic();
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public handleAppForeground(): void {
+    this.appInBackground = false;
   }
 
   private getHardwareOutputLatency(): number {
@@ -149,7 +164,7 @@ class BeatflowAudioEngine {
   }
 
   playMusic(offsetSeconds = 0, onEnded?: () => void): void {
-    if (!this.activeBuffer) return;
+    if (!this.activeBuffer || this.appInBackground) return;
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       void ctx.resume();
@@ -204,7 +219,7 @@ class BeatflowAudioEngine {
   }
 
   resumeMusic(onEnded?: () => void): void {
-    if (this.isPlayingState || !this.activeBuffer) return;
+    if (this.isPlayingState || !this.activeBuffer || this.appInBackground) return;
     this.playMusic(this.pausedOffset, onEnded ?? this.onEndedCallback ?? undefined);
   }
 
@@ -311,7 +326,7 @@ class BeatflowAudioEngine {
 
   /** Warm harmonic shimmer swell when Fever Mode triggers (Ambient bus) */
   playFeverActivateSound(): void {
-    if (this.ambientVolume <= 0.01) return;
+    if (this.appInBackground || this.ambientVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -340,7 +355,7 @@ class BeatflowAudioEngine {
 
   /** Subtle low sub-boom impact for cinematic drops (Impact bus) */
   playDropImpactSound(): void {
-    if (this.impactVolume <= 0.01) return;
+    if (this.appInBackground || this.impactVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -362,7 +377,7 @@ class BeatflowAudioEngine {
 
   /** Subtle low thud on note miss (Impact bus) */
   playMissSound(): void {
-    if (this.impactVolume <= 0.01) return;
+    if (this.appInBackground || this.impactVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -389,7 +404,7 @@ class BeatflowAudioEngine {
 
   /** Gentle ambient descent on match defeat (Ambient bus) */
   playGameOverSound(): void {
-    if (this.ambientVolume <= 0.01) return;
+    if (this.appInBackground || this.ambientVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -415,7 +430,7 @@ class BeatflowAudioEngine {
 
   /** Warm harmonic resolution chord on song completion (Ambient bus) */
   playVictorySound(): void {
-    if (this.ambientVolume <= 0.01) return;
+    if (this.appInBackground || this.ambientVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 
@@ -440,7 +455,7 @@ class BeatflowAudioEngine {
 
   /** Optional UI navigation sound (UI bus; completely mutable without affecting music or DSP) */
   playUiTick(): void {
-    if (!this.uiSoundsEnabled || this.uiVolume <= 0.01) return;
+    if (this.appInBackground || !this.uiSoundsEnabled || this.uiVolume <= 0.01) return;
     const ctx = this.ensureContext();
     const now = ctx.currentTime;
 

@@ -195,6 +195,8 @@ class CommunityPlatformService {
   private previewCtx: AudioContext | null = null;
   private previewTimer: number | null = null;
   private previewPlayingId: string | null = null;
+  private previewOnStop: (() => void) | null = null;
+  private appInBackground = false;
 
   public registerRemoteAdapter(adapter: CommunityRemoteAdapter): void {
     this.remoteAdapter = adapter;
@@ -586,21 +588,35 @@ class CommunityPlatformService {
     return this.previewPlayingId;
   }
 
-  public stopTrackPreview(): void {
+  public handleAppBackground(): void {
+    this.appInBackground = true;
+    this.stopTrackPreview(true);
+  }
+
+  public handleAppForeground(): void {
+    this.appInBackground = false;
+  }
+
+  public stopTrackPreview(notifyUi = false): void {
     if (this.previewTimer !== null) {
       window.clearInterval(this.previewTimer);
       this.previewTimer = null;
     }
+    const cb = this.previewOnStop;
+    this.previewOnStop = null;
     this.previewPlayingId = null;
     if (this.previewCtx) {
       void this.previewCtx.close().catch(() => {});
       this.previewCtx = null;
     }
+    if (notifyUi) {
+      cb?.();
+    }
   }
 
   public startTrackPreview(track: CommunityMusicTrack, onStop?: () => void): void {
     this.stopTrackPreview();
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this.appInBackground) return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -609,6 +625,7 @@ class CommunityPlatformService {
     const ctx = new AudioCtx();
     this.previewCtx = ctx;
     this.previewPlayingId = track.id;
+    this.previewOnStop = onStop ?? null;
     this.incrementStat('music', track.id, 'plays');
 
     const beatSec = 60 / Math.max(60, track.bpm);

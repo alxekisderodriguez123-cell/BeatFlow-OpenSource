@@ -27,6 +27,7 @@ class MenuAmbientAudioService {
   private volume = 0.45;
   private activeInMenu = false;
   private appInBackground = false;
+  private suppressedByPreview = false;
   private isPlaying = false;
   private sessionGen = 0;
 
@@ -36,6 +37,7 @@ class MenuAmbientAudioService {
   private playStartedAtOffset = 0;
   private fadeTimer: number | null = null;
   private unlockListenerAttached = false;
+  private unlockHandler: (() => void) | null = null;
 
   private ensureGraph(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -141,28 +143,46 @@ class MenuAmbientAudioService {
     return this.preloadPromise;
   }
 
+  private detachGestureUnlock(): void {
+    if (!this.unlockListenerAttached || typeof window === 'undefined' || !this.unlockHandler) {
+      this.unlockListenerAttached = false;
+      this.unlockHandler = null;
+      return;
+    }
+    window.removeEventListener('pointerdown', this.unlockHandler);
+    window.removeEventListener('touchstart', this.unlockHandler);
+    window.removeEventListener('keydown', this.unlockHandler);
+    this.unlockListenerAttached = false;
+    this.unlockHandler = null;
+  }
+
   private attachGestureUnlock(): void {
     if (this.unlockListenerAttached || typeof window === 'undefined') return;
+    if (this.appInBackground || this.suppressedByPreview || !this.activeInMenu || !this.enabled) return;
     this.unlockListenerAttached = true;
 
     const unlock = () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
-      window.removeEventListener('touchstart', unlock);
-      this.unlockListenerAttached = false;
+      this.detachGestureUnlock();
 
-      if (!this.activeInMenu || !this.enabled || this.appInBackground) return;
+      if (!this.activeInMenu || !this.enabled || this.appInBackground || this.suppressedByPreview) return;
       const ctx = this.ensureGraph();
       if (ctx && ctx.state === 'suspended') {
         void ctx
           .resume()
           .then(() => {
-            if (this.activeInMenu && this.enabled && !this.appInBackground && !this.isPlaying) {
+            if (
+              this.activeInMenu &&
+              this.enabled &&
+              !this.appInBackground &&
+              !this.suppressedByPreview &&
+              !this.isPlaying
+            ) {
               void this.startPlaybackInternal(1.0);
             } else if (
               this.activeInMenu &&
               this.enabled &&
               !this.appInBackground &&
+              !this.suppressedByPreview &&
               this.masterGain
             ) {
               this.masterGain.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.35);
@@ -174,6 +194,7 @@ class MenuAmbientAudioService {
       }
     };
 
+    this.unlockHandler = unlock;
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('touchstart', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
@@ -184,7 +205,7 @@ class MenuAmbientAudioService {
     if (!enabled) {
       this.captureOffsetIfPlaying();
       this.fadeOutAndStop(0.4);
-    } else if (this.activeInMenu && !this.appInBackground) {
+    } else if (this.activeInMenu && !this.appInBackground && !this.suppressedByPreview) {
       this.enterMenu();
     }
   }
@@ -192,7 +213,10 @@ class MenuAmbientAudioService {
   public setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.fallbackAudioEl && this.isPlaying) {
-      this.fallbackAudioEl.volume = this.enabled && this.activeInMenu ? this.volume : 0;
+      this.fallbackAudioEl.volume =
+        this.enabled && this.activeInMenu && !this.appInBackground && !this.suppressedByPreview
+          ? this.volume
+          : 0;
     }
     if (
       this.ctx &&
@@ -200,7 +224,8 @@ class MenuAmbientAudioService {
       this.isPlaying &&
       this.enabled &&
       this.activeInMenu &&
-      !this.appInBackground
+      !this.appInBackground &&
+      !this.suppressedByPreview
     ) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.08);
     }
@@ -208,7 +233,7 @@ class MenuAmbientAudioService {
 
   public enterMenu(): void {
     this.activeInMenu = true;
-    if (!this.enabled || this.appInBackground) return;
+    if (!this.enabled || this.appInBackground || this.suppressedByPreview) return;
 
     const ctx = this.ensureGraph();
     if (ctx && ctx.state === 'suspended') {
@@ -216,7 +241,13 @@ class MenuAmbientAudioService {
       void ctx
         .resume()
         .then(() => {
-          if (this.activeInMenu && this.enabled && !this.appInBackground && !this.isPlaying) {
+          if (
+            this.activeInMenu &&
+            this.enabled &&
+            !this.appInBackground &&
+            !this.suppressedByPreview &&
+            !this.isPlaying
+          ) {
             void this.startPlaybackInternal(1.2);
           }
         })
@@ -235,18 +266,46 @@ class MenuAmbientAudioService {
   }
 
   /**
+   * Immediately silences menu soundtrack when a library song preview starts
+   * so both tracks never compete. Keeps position for smooth recovery on stop/end.
+   */
+  public pauseForPreview(): void {
+    if (this.suppressedByPreview) return;
+    this.suppressedByPreview = true;
+    this.sessionGen++;
+    this.detachGestureUnlock();
+    this.captureOffsetIfPlaying();
+    this.stopVoicesImmediately();
+  }
+
+  /**
+   * Restores official menu soundtrack after a preview stops or ends,
+   * only if menu shell is active, music is enabled, and app is in foreground.
+   */
+  public resumeFromPreview(): void {
+    if (!this.suppressedByPreview) return;
+    this.suppressedByPreview = false;
+    if (!this.activeInMenu || !this.enabled || this.appInBackground) return;
+    this.enterMenu();
+  }
+
+  /**
    * Immediately fades out & stops menu audio when launching gameplay, creator, or community.
    * Ensures zero overlap between menu music and gameplay music.
    */
   public exitToGameplay(fadeSec = 0.45): void {
     this.captureOffsetIfPlaying();
     this.activeInMenu = false;
+    this.suppressedByPreview = false;
+    this.detachGestureUnlock();
     this.fadeOutAndStop(fadeSec);
   }
 
   public handleAppBackground(): void {
     if (this.appInBackground) return;
     this.appInBackground = true;
+    this.sessionGen++;
+    this.detachGestureUnlock();
     this.captureOffsetIfPlaying();
     this.stopVoicesImmediately();
     if (this.ctx && this.ctx.state === 'running') {
@@ -257,14 +316,20 @@ class MenuAmbientAudioService {
   public handleAppForeground(): void {
     if (!this.appInBackground) return;
     this.appInBackground = false;
-    if (!this.activeInMenu || !this.enabled) return;
+    if (!this.activeInMenu || !this.enabled || this.suppressedByPreview) return;
 
     const ctx = this.ensureGraph();
     if (ctx && ctx.state === 'suspended') {
       void ctx
         .resume()
         .then(() => {
-          if (this.activeInMenu && this.enabled && !this.appInBackground && !this.isPlaying) {
+          if (
+            this.activeInMenu &&
+            this.enabled &&
+            !this.appInBackground &&
+            !this.suppressedByPreview &&
+            !this.isPlaying
+          ) {
             void this.startPlaybackInternal(0.6);
           }
         })
@@ -288,7 +353,7 @@ class MenuAmbientAudioService {
   }
 
   private async startPlaybackInternal(fadeInSec: number): Promise<void> {
-    if (!this.activeInMenu || !this.enabled || this.appInBackground) return;
+    if (!this.activeInMenu || !this.enabled || this.appInBackground || this.suppressedByPreview) return;
     const gen = ++this.sessionGen;
 
     if (!this.officialBuffer && !this.fallbackObjectUrl) {
@@ -299,7 +364,13 @@ class MenuAmbientAudioService {
       }
     }
 
-    if (gen !== this.sessionGen || !this.activeInMenu || !this.enabled || this.appInBackground) {
+    if (
+      gen !== this.sessionGen ||
+      !this.activeInMenu ||
+      !this.enabled ||
+      this.appInBackground ||
+      this.suppressedByPreview
+    ) {
       return;
     }
 

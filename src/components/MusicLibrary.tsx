@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Clock,
   Disc3,
@@ -11,23 +12,26 @@ import {
   Plus,
   Search,
   Settings,
+  Square,
   Trash2,
   Trophy,
   Upload,
 } from 'lucide-react';
 import type { SongMetadata } from '../types/game';
 import { getSongBlob } from '../services/musicStorage';
+import { menuAmbientAudio } from '../services/menuAmbientAudio';
 
 interface MusicLibraryProps {
   songs: SongMetadata[];
   selectedSongId: string | null;
   importing: boolean;
   importProgressText: string;
+  appActive?: boolean;
   onImportFiles: (files: FileList | File[]) => void;
   onSelectSong: (song: SongMetadata) => void;
   onPlaySongSetup: (song: SongMetadata) => void;
   onToggleFavorite: (songId: string) => void;
-  onRemoveSong: (songId: string) => void;
+  onRemoveSong: (songId: string) => Promise<void> | void;
   onNavigate: (screen: 'menu' | 'music' | 'records' | 'settings') => void;
 }
 
@@ -43,6 +47,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   selectedSongId,
   importing,
   importProgressText,
+  appActive = true,
   onImportFiles,
   onSelectSong,
   onPlaySongSetup,
@@ -54,50 +59,145 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [songPendingDelete, setSongPendingDelete] = useState<SongMetadata | null>(null);
+  const [deletingSong, setDeletingSong] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const previewSessionGenRef = useRef(0);
+  const appActiveRef = useRef(appActive);
+  appActiveRef.current = appActive;
 
-  const stopPreview = () => {
+  const stopPreview = useCallback((shouldResumeMenu = true) => {
+    previewSessionGenRef.current += 1;
     if (previewAudioRef.current) {
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
       previewAudioRef.current.pause();
       previewAudioRef.current.src = '';
+      previewAudioRef.current = null;
     }
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = null;
     }
     setPreviewId(null);
-  };
+    setPreviewPlaying(false);
+    if (shouldResumeMenu) {
+      menuAmbientAudio.resumeFromPreview();
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
-      stopPreview();
+      stopPreview(true);
     };
-  }, []);
+  }, [stopPreview]);
+
+  useEffect(() => {
+    if (!appActive) {
+      if (previewId && !previewAudioRef.current) {
+        stopPreview(true);
+      } else if (previewAudioRef.current && !previewAudioRef.current.paused) {
+        previewAudioRef.current.pause();
+        setPreviewPlaying(false);
+      }
+    }
+  }, [appActive, previewId, stopPreview]);
+
+  useEffect(() => {
+    if (!songPendingDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingSong) {
+        setSongPendingDelete(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [songPendingDelete, deletingSong]);
 
   const handleTogglePreview = async (e: React.MouseEvent, song: SongMetadata) => {
     e.stopPropagation();
-    if (previewId === song.id) {
-      stopPreview();
+
+    if (previewId === song.id && previewAudioRef.current) {
+      if (!previewAudioRef.current.paused) {
+        previewAudioRef.current.pause();
+        setPreviewPlaying(false);
+      } else {
+        if (!appActiveRef.current) return;
+        menuAmbientAudio.pauseForPreview();
+        setPreviewPlaying(true);
+        try {
+          await previewAudioRef.current.play();
+          if (!appActiveRef.current && previewAudioRef.current) {
+            previewAudioRef.current.pause();
+            setPreviewPlaying(false);
+          }
+        } catch {
+          stopPreview(true);
+        }
+      }
       return;
     }
-    stopPreview();
+
+    stopPreview(false);
+    if (!appActiveRef.current) return;
+    const gen = ++previewSessionGenRef.current;
+    menuAmbientAudio.pauseForPreview();
+
     try {
       const blob = await getSongBlob(song.id);
-      if (!blob) return;
+      if (gen !== previewSessionGenRef.current) return;
+      if (!blob || !appActiveRef.current) {
+        menuAmbientAudio.resumeFromPreview();
+        return;
+      }
+
       const url = URL.createObjectURL(blob);
-      previewUrlRef.current = url;
       const audio = new Audio(url);
       audio.volume = 0.7;
-      audio.onended = () => stopPreview();
+      audio.onended = () => stopPreview(true);
+      audio.onerror = () => stopPreview(true);
+      previewUrlRef.current = url;
       previewAudioRef.current = audio;
       setPreviewId(song.id);
+      setPreviewPlaying(true);
       await audio.play();
+
+      if (gen !== previewSessionGenRef.current) {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        audio.src = '';
+        URL.revokeObjectURL(url);
+        return;
+      }
+      if (!appActiveRef.current) {
+        audio.pause();
+        setPreviewPlaying(false);
+      }
     } catch {
-      stopPreview();
+      if (gen === previewSessionGenRef.current) {
+        stopPreview(true);
+      }
+    }
+  };
+
+  const handleConfirmDeleteSong = async () => {
+    if (!songPendingDelete || deletingSong) return;
+    const target = songPendingDelete;
+    setDeletingSong(true);
+    try {
+      if (previewId === target.id) {
+        stopPreview(true);
+      }
+      await onRemoveSong(target.id);
+      setSongPendingDelete(null);
+    } finally {
+      setDeletingSong(false);
     }
   };
 
@@ -374,21 +474,55 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                           ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
                           : 'text-slate-300 hover:bg-slate-800/70'
                       }`}
-                      aria-label={isPreviewing ? 'Detener vista previa' : 'Reproducir vista previa'}
-                      title="Reproducción de prueba"
+                      aria-label={
+                        isPreviewing
+                          ? previewPlaying
+                            ? 'Pausar vista previa'
+                            : 'Reanudar vista previa'
+                          : 'Reproducir vista previa'
+                      }
+                      title={
+                        isPreviewing
+                          ? previewPlaying
+                            ? 'Pausar vista previa'
+                            : 'Reanudar vista previa'
+                          : 'Reproducción de prueba'
+                      }
                     >
-                      {isPreviewing ? <Pause className="w-4 h-4" /> : <Music className="w-4 h-4" />}
+                      {isPreviewing ? (
+                        previewPlaying ? (
+                          <Pause className="w-4 h-4" />
+                        ) : (
+                          <Play className="w-4 h-4 fill-current" />
+                        )
+                      ) : (
+                        <Music className="w-4 h-4" />
+                      )}
                     </button>
+
+                    {isPreviewing && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          stopPreview(true);
+                        }}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-cyan-200 bg-slate-800/80 border border-cyan-400/30 hover:bg-slate-700/80 transition-colors cursor-pointer"
+                        aria-label="Detener vista previa"
+                        title="Detener vista previa y volver a música del menú"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                    )}
 
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (previewId === song.id) stopPreview();
-                        onRemoveSong(song.id);
+                        setSongPendingDelete(song);
                       }}
                       className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                      aria-label="Quitar de la biblioteca"
+                      aria-label={`Eliminar ${song.title}`}
                       title="Quitar de la biblioteca (no borra el archivo original)"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -398,7 +532,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        stopPreview();
+                        stopPreview(true);
                         onPlaySongSetup(song);
                       }}
                       className="min-h-[44px] min-w-[44px] sm:px-3.5 flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-600 text-white font-semibold text-xs hover:brightness-110 active:scale-95 transition-all shadow-[0_0_16px_rgba(168,85,247,0.45)] cursor-pointer"
@@ -430,12 +564,75 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         </div>
       )}
 
+      {/* Confirmation modal before deleting any song */}
+      {songPendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => {
+            if (!deletingSong) setSongPendingDelete(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-song-dialog-title"
+            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto beatflow-scroll rounded-2xl bg-[#070b1e] border border-rose-400/45 shadow-2xl p-4 sm:p-5 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="delete-song-dialog-title"
+                  className="font-display font-bold text-base text-white"
+                >
+                  ¿Eliminar esta canción?
+                </h2>
+                <p className="text-xs sm:text-sm font-semibold text-cyan-200 truncate mt-0.5">
+                  {songPendingDelete.title}
+                </p>
+                {songPendingDelete.artist && (
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {songPendingDelete.artist}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Esta acción eliminará la canción de tu biblioteca local. No borra el archivo original de tu dispositivo ni elimina tus niveles creados, récords o ajustes.
+            </p>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingSong}
+                onClick={() => setSongPendingDelete(null)}
+                className="min-h-[44px] px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs sm:text-sm font-semibold text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingSong}
+                onClick={() => void handleConfirmDeleteSong()}
+                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-bold text-white shadow-[0_0_16px_rgba(244,63,94,0.35)] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {deletingSong ? 'Eliminando...' : 'Eliminar canción'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Bottom Tab Navigation */}
       <nav className="grid grid-cols-4 h-16 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
         <button
           type="button"
           onClick={() => {
-            stopPreview();
+            stopPreview(true);
             onNavigate('menu');
           }}
           className="flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-100 cursor-pointer"
@@ -453,7 +650,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         <button
           type="button"
           onClick={() => {
-            stopPreview();
+            stopPreview(true);
             onNavigate('records');
           }}
           className="flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-100 cursor-pointer"
@@ -464,7 +661,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
         <button
           type="button"
           onClick={() => {
-            stopPreview();
+            stopPreview(true);
             onNavigate('settings');
           }}
           className="flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-100 cursor-pointer"

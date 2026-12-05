@@ -32,6 +32,7 @@ interface CreatorPlaytestOverlayProps {
   gameSettings: GameSettings;
   startTimeSec: number;
   initialVisualOnly: boolean;
+  appActive?: boolean;
   onExit: () => void;
 }
 
@@ -101,6 +102,7 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
   gameSettings,
   startTimeSec,
   initialVisualOnly,
+  appActive = true,
   onExit,
 }) => {
   const [visualOnly, setVisualOnly] = useState(initialVisualOnly);
@@ -135,6 +137,8 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
   speedRef.current = speedScale;
   const viewSettingsRef = useRef(viewSettings);
   viewSettingsRef.current = viewSettings;
+  const appActiveRef = useRef(appActive);
+  appActiveRef.current = appActive;
 
   const triggerSysRef = useRef(new TriggerSystem());
   const cameraCtrlRef = useRef(new CameraController(level.camera));
@@ -144,6 +148,16 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
   const judgmentCounterRef = useRef(0);
 
   const controlMode = useGameplayControlMode();
+
+  // Pause Creator playtest & preview immediately when app enters background
+  useEffect(() => {
+    if (!appActive && (!paused || countdownMode !== null)) {
+      setCountdownMode(null);
+      audioEngine.pauseMusic();
+      scene?.freezeAtTime(virtualClockRef.current);
+      setPaused(true);
+    }
+  }, [appActive, paused, countdownMode, scene]);
 
   // Sync visualOnly & speedScale into BeatflowScene
   useEffect(() => {
@@ -286,7 +300,15 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
 
       if (!visualOnlyRef.current) {
         scene?.freezeAtTime(launchStartSec);
-        setCountdownMode('start');
+        if (appActiveRef.current) {
+          setCountdownMode('start');
+        } else {
+          setPaused(true);
+        }
+      } else if (!appActiveRef.current) {
+        setCountdownMode(null);
+        scene?.freezeAtTime(launchStartSec);
+        setPaused(true);
       } else {
         setCountdownMode(null);
         if (decodedOk) {

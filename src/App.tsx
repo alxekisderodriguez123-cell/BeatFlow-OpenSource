@@ -9,6 +9,7 @@ import {
 import { ANALYSIS_VERSION, analyzeAudioBuffer } from './services/audioAnalyzer';
 import { audioEngine } from './services/audioEngine';
 import { menuAmbientAudio } from './services/menuAmbientAudio';
+import { communityPlatform } from './services/communityPlatform';
 import { appInitializer } from './services/appInitializer';
 import { subscribeAppLifecycle } from './utils/appLifecycle';
 import { generateProceduralLevel } from './services/levelGenerator';
@@ -193,6 +194,8 @@ export default function App() {
   const activeLevelRef = useRef<GeneratedLevel | null>(null);
   const gameEndedRef = useRef(false);
   const judgmentCounterRef = useRef(0);
+  const appActiveRef = useRef(appActive);
+  appActiveRef.current = appActive;
 
   useEffect(() => {
     activeSongRef.current = activeSong;
@@ -273,11 +276,20 @@ export default function App() {
 
   // Cross-platform Capacitor Android / Browser foreground-background lifecycle
   useEffect(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      menuAmbientAudio.handleAppBackground();
+      audioEngine.handleAppBackground();
+      communityPlatform.handleAppBackground();
+    }
     return subscribeAppLifecycle((isActive) => {
       setAppActive(isActive);
       if (!isActive) {
         menuAmbientAudio.handleAppBackground();
+        audioEngine.handleAppBackground();
+        communityPlatform.handleAppBackground();
       } else {
+        audioEngine.handleAppForeground();
+        communityPlatform.handleAppForeground();
         menuAmbientAudio.handleAppForeground();
       }
     });
@@ -300,6 +312,7 @@ export default function App() {
 
   const sceneVisible =
     bootPhase === 'ready' &&
+    appActive &&
     (screen === 'menu' ||
       screen === 'playing' ||
       (screen === 'creator' && creatorPlaytestActive));
@@ -658,7 +671,11 @@ export default function App() {
 
       // Freeze 2.5D scene at 0s and run synchronized 3-2-1 countdown before starting audio
       sceneRef.current?.freezeAtTime(0);
-      setCountdownMode('start');
+      if (appActiveRef.current) {
+        setCountdownMode('start');
+      } else {
+        setPaused(true);
+      }
     } catch {
       setCountdownMode(null);
       showError('No se pudo decodificar este archivo MP3. Verifica que no esté dañado.');
@@ -940,6 +957,7 @@ export default function App() {
           selectedSongId={selectedSong?.id ?? null}
           importing={importing}
           importProgressText={importProgressText}
+          appActive={appActive}
           onImportFiles={handleImportFiles}
           onSelectSong={handleSelectSong}
           onPlaySongSetup={(song) => {
@@ -989,6 +1007,7 @@ export default function App() {
           deviceQuality={settings.graphicsQuality}
           gameSettings={settings}
           scene={sceneRef.current}
+          appActive={appActive}
           onPlaytestActiveChange={setCreatorPlaytestActive}
           onBack={() => {
             audioEngine.playUiTick();
