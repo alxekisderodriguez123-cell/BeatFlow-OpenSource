@@ -257,7 +257,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
       />
 
       {/* Top App Bar */}
-      <header className="flex items-center justify-between px-4 sm:px-6 h-14 border-b border-cyan-500/20 bg-slate-950/90 shrink-0">
+      <header className="safe-header-bar flex items-center justify-between sm:px-6 border-b border-cyan-500/20 bg-slate-950/90 shrink-0">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -301,24 +301,27 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
 
       {/* Optional Search Bar */}
       {searchOpen && (
-        <div className="px-4 sm:px-6 py-2.5 bg-slate-950/75 border-b border-slate-800 shrink-0">
-          <div className="max-w-5xl mx-auto relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por título o artista..."
-              className="w-full h-11 pl-10 pr-4 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-400"
-              autoFocus
-            />
+        <div className="safe-area-x py-2.5 bg-slate-950/75 border-b border-slate-800 shrink-0">
+          <div className="px-4 sm:px-6">
+            <div className="max-w-5xl mx-auto relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar por título o artista..."
+                className="w-full h-11 pl-10 pr-4 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-400"
+                autoFocus
+              />
+            </div>
           </div>
         </div>
       )}
 
       {/* Filter Tabs */}
-      <div className="px-4 sm:px-6 pt-3 pb-2 shrink-0">
-        <div className="max-w-5xl mx-auto flex items-center gap-2">
+      <div className="safe-area-x pt-3 pb-2 shrink-0">
+        <div className="px-4 sm:px-6">
+          <div className="max-w-5xl mx-auto flex items-center gap-2 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setFilter('all')}
@@ -354,12 +357,13 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
             <Clock className="w-3.5 h-3.5" />
             <span>Recientes</span>
           </button>
+          </div>
         </div>
       </div>
 
       {/* Importing Banner */}
       {importing && (
-        <div className="px-4 sm:px-6 pb-2 shrink-0">
+        <div className="safe-area-x px-4 sm:px-6 pb-2 shrink-0">
           <div className="max-w-3xl mx-auto px-4 py-2.5 rounded-xl bg-cyan-950/70 border border-cyan-400/40 text-xs sm:text-sm text-cyan-200 flex items-center justify-between">
             <span>{importProgressText || 'Importando archivos de audio...'}</span>
             <span className="font-mono-num text-cyan-300">Cargando...</span>
@@ -368,8 +372,9 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
       )}
 
       {/* Song List */}
-      <div className="flex-1 overflow-y-auto beatflow-scroll px-4 sm:px-6 py-2">
-        <div className="max-w-5xl mx-auto pb-4">
+      <div className="flex-1 overflow-y-auto beatflow-scroll safe-area-x">
+        <div className="px-4 sm:px-6 py-2">
+          <div className="max-w-5xl mx-auto pb-4">
           {filteredSongs.length === 0 ? (
             <div className="flex flex-col items-center justify-center text-center py-12 px-6 rounded-3xl bg-slate-950/70 border border-dashed border-cyan-500/35 mt-4">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/25 to-fuchsia-500/25 border border-cyan-400/40 flex items-center justify-center mb-4">
@@ -553,6 +558,7 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               Tus canciones permanecen guardadas localmente. Eliminar una pista solo la quita de la lista del juego sin tocar el archivo original de tu dispositivo.
             </p>
           )}
+          </div>
         </div>
       </div>
 
@@ -567,11 +573,12 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
       {/* Confirmation modal before deleting any song */}
       {songPendingDelete && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
+          className="safe-area-all fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm"
           onClick={() => {
             if (!deletingSong) setSongPendingDelete(null);
           }}
         >
+          <div className="p-3 sm:p-4 w-full flex items-center justify-center">
           <div
             role="dialog"
             aria-modal="true"
@@ -624,11 +631,12 @@ export const MusicLibrary: React.FC<MusicLibraryProps> = ({
               </button>
             </div>
           </div>
+          </div>
         </div>
       )}
 
       {/* Bottom Tab Navigation */}
-      <nav className="grid grid-cols-4 h-16 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
+      <nav className="safe-bottom-nav grid grid-cols-4 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
         <button
           type="button"
           onClick={() => {

@@ -17,7 +17,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onExitToMenu,
 }) => {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
+    <div className="safe-area-all fixed inset-0 z-40 flex items-center justify-center bg-black/75">
+      <div className="p-4 w-full flex items-center justify-center">
       <div className="w-full max-w-sm rounded-3xl bg-[#090e24] border border-cyan-400/35 p-6 shadow-[0_0_40px_rgba(34,211,238,0.2)]">
         <div className="text-center mb-6">
           <h2 className="font-display font-bold text-2xl text-white tracking-wide">
@@ -63,6 +64,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <span>Volver al menú</span>
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

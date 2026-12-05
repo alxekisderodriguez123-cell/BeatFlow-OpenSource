@@ -282,6 +282,7 @@ export class BeatflowScene {
   private defeatFlash = 0;
   private dropScreenPulse = 0;
   private lastHudPush = 0;
+  private lastHudDiscreteKey = '';
   private currentSection: MusicalSectionType = 'groove';
   private prevSection: MusicalSectionType = 'groove';
 
@@ -699,6 +700,8 @@ export class BeatflowScene {
     this.nextDropIdx = 0;
     this.defeatFlash = 0;
     this.dropScreenPulse = 0;
+    this.lastHudPush = 0;
+    this.lastHudDiscreteKey = '';
     this.missWaveLife = 0;
     this.feverCharge = 0;
     this.feverActive = false;
@@ -2474,8 +2477,10 @@ export class BeatflowScene {
     }
 
     const now = performance.now();
-    if (now - this.lastHudPush > 35) {
+    const discreteKey = `${this.score}|${this.combo}|${this.misses}|${this.feverActive ? 1 : 0}|${this.currentSection}|${precisionActiveNow ? 1 : 0}`;
+    if (discreteKey !== this.lastHudDiscreteKey || now - this.lastHudPush >= 60) {
       this.lastHudPush = now;
+      this.lastHudDiscreteKey = discreteKey;
       const vis = this.settings.visualsConfig;
       const flashAllowed = vis?.screenEffects !== false;
       const flashScale = vis?.reducedFlash ? 0.3 : (vis?.flashIntensity ?? 0.65);

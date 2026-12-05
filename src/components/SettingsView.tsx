@@ -194,7 +194,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex flex-col w-full h-full bg-[#040715]/97">
       {/* Header */}
-      <header className="flex items-center justify-between px-4 sm:px-6 h-14 border-b border-cyan-500/25 bg-[#050818]/95 shrink-0">
+      <header className="safe-header-bar flex items-center justify-between sm:px-6 border-b border-cyan-500/25 bg-[#050818]/95 shrink-0">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -222,7 +222,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </header>
 
       {/* Categorized Tab Bar */}
-      <div className="flex items-center gap-1.5 px-3 sm:px-6 py-2.5 border-b border-slate-800 bg-[#05091a] overflow-x-auto shrink-0">
+      <div className="safe-area-x border-b border-slate-800 bg-[#05091a] shrink-0">
+        <div className="flex items-center gap-1.5 px-3 sm:px-6 py-2.5 overflow-x-auto no-scrollbar">
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
@@ -241,11 +242,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           );
         })}
+        </div>
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto beatflow-scroll px-4 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto space-y-5 pb-6">
+      <div
+        className="flex-1 overflow-y-auto beatflow-scroll safe-area-x"
+        style={inGameOverlay || !onNavigate ? { paddingBottom: 'var(--sab)' } : undefined}
+      >
+        <div className="px-4 sm:px-6 py-4">
+          <div className="max-w-3xl mx-auto space-y-5 pb-6">
           {/* 1. GAMEPLAY */}
           {tab === 'gameplay' && (
             <>
@@ -1255,12 +1261,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </section>
           )}
+          </div>
         </div>
       </div>
 
       {/* Bottom Tab Navigation */}
       {!inGameOverlay && onNavigate && (
-        <nav className="grid grid-cols-4 h-16 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
+        <nav className="safe-bottom-nav grid grid-cols-4 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('menu')}

@@ -1,91 +1,142 @@
+import { App } from '@capacitor/app';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+
 export type AppLifecycleListener = (isActive: boolean) => void;
 
-interface CapacitorAppPluginLike {
-  addListener?: (
-    eventName: 'appStateChange',
-    listenerFunc: (state: { isActive: boolean }) => void,
-  ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
+const listeners = new Set<AppLifecycleListener>();
+let lastActive = typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true;
+let hubAttached = false;
+let hubGeneration = 0;
+
+let domCleanup: (() => void) | null = null;
+let capHandles: PluginListenerHandle[] = [];
+
+function emitLifecycleState(nextActive: boolean): void {
+  if (nextActive === lastActive) return;
+  lastActive = nextActive;
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener(nextActive);
+    } catch {
+      // Never break sibling lifecycle observers
+    }
+  }
+}
+
+function detachUnderlyingListeners(): void {
+  if (!hubAttached) return;
+  hubAttached = false;
+  hubGeneration += 1;
+
+  if (domCleanup) {
+    domCleanup();
+    domCleanup = null;
+  }
+
+  const toRemove = capHandles;
+  capHandles = [];
+  for (const handle of toRemove) {
+    try {
+      void handle.remove();
+    } catch {
+      // Ignore cleanup errors during teardown
+    }
+  }
+}
+
+function attachUnderlyingListeners(): void {
+  if (hubAttached || typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+  hubAttached = true;
+  const gen = ++hubGeneration;
+  lastActive = document.visibilityState !== 'hidden';
+
+  const handleVisibilityChange = () => emitLifecycleState(document.visibilityState !== 'hidden');
+  const handlePageHide = () => emitLifecycleState(false);
+  const handlePageShow = () => emitLifecycleState(document.visibilityState !== 'hidden');
+  const handleDocPause = () => emitLifecycleState(false);
+  const handleDocResume = () => emitLifecycleState(true);
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('pageshow', handlePageShow);
+  document.addEventListener('pause', handleDocPause);
+  document.addEventListener('resume', handleDocResume);
+
+  domCleanup = () => {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('pageshow', handlePageShow);
+    document.removeEventListener('pause', handleDocPause);
+    document.removeEventListener('resume', handleDocResume);
+  };
+
+  if (Capacitor.isPluginAvailable('App')) {
+    const registerNativeListener = async () => {
+      try {
+        const statePromise = App.getState()
+          .then((state) => {
+            if (hubAttached && hubGeneration === gen) {
+              emitLifecycleState(Boolean(state?.isActive));
+            }
+          })
+          .catch(() => {});
+
+        const handles = await Promise.all([
+          App.addListener('appStateChange', (state) => {
+            if (hubAttached && hubGeneration === gen) {
+              emitLifecycleState(Boolean(state?.isActive));
+            }
+          }),
+          App.addListener('pause', () => {
+            if (hubAttached && hubGeneration === gen) {
+              emitLifecycleState(false);
+            }
+          }),
+          App.addListener('resume', () => {
+            if (hubAttached && hubGeneration === gen) {
+              emitLifecycleState(true);
+            }
+          }),
+        ]);
+
+        void statePromise;
+
+        if (!hubAttached || hubGeneration !== gen) {
+          for (const h of handles) {
+            void h.remove();
+          }
+          return;
+        }
+        capHandles.push(...handles);
+      } catch {
+        // Browser fallback listeners remain active
+      }
+    };
+
+    void registerNativeListener();
+  }
 }
 
 /**
- * Cross-platform foreground/background observer compatible with Browser and Capacitor Android.
- * Deduplicates duplicate active/inactive transitions across DOM visibilitychange, pagehide/pageshow,
- * Cordova/Capacitor pause/resume document events, and Capacitor App.appStateChange.
+ * Cross-platform foreground/background observer compatible with Browser and Capacitor Android (@capacitor/app).
+ * Shares a single centralized set of native App plugin + DOM listeners so React remounts never duplicate handlers.
  */
 export function subscribeAppLifecycle(onStateChange: AppLifecycleListener): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
 
-  let lastActive = document.visibilityState !== 'hidden';
-  let disposed = false;
-
-  const emit = (nextActive: boolean) => {
-    if (disposed || nextActive === lastActive) return;
-    lastActive = nextActive;
-    onStateChange(nextActive);
-  };
-
-  const handleVisibilityChange = () => {
-    emit(document.visibilityState !== 'hidden');
-  };
-
-  const handlePageHide = () => emit(false);
-  const handlePageShow = () => emit(document.visibilityState !== 'hidden');
-  const handleCapacitorPause = () => emit(false);
-  const handleCapacitorResume = () => emit(true);
-
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('pagehide', handlePageHide);
-  window.addEventListener('pageshow', handlePageShow);
-  document.addEventListener('pause', handleCapacitorPause);
-  document.addEventListener('resume', handleCapacitorResume);
-
-  let capHandle: { remove: () => Promise<void> | void } | null = null;
-  const winCap = (
-    window as unknown as {
-      Capacitor?: { Plugins?: { App?: CapacitorAppPluginLike } };
-    }
-  ).Capacitor;
-
-  const appPlugin = winCap?.Plugins?.App;
-  if (appPlugin?.addListener) {
-    try {
-      const maybePromise = appPlugin.addListener('appStateChange', (state) => {
-        emit(Boolean(state?.isActive));
-      });
-      if (maybePromise && typeof (maybePromise as Promise<{ remove: () => Promise<void> }>).then === 'function') {
-        void (maybePromise as Promise<{ remove: () => Promise<void> }>)
-          .then((handle) => {
-            if (disposed) {
-              void handle.remove();
-            } else {
-              capHandle = handle;
-            }
-          })
-          .catch(() => {});
-      } else if (maybePromise && typeof (maybePromise as { remove: () => void }).remove === 'function') {
-        capHandle = maybePromise as { remove: () => void };
-      }
-    } catch {
-      // Fallback to DOM events
-    }
+  listeners.add(onStateChange);
+  if (listeners.size === 1) {
+    attachUnderlyingListeners();
   }
 
   return () => {
-    disposed = true;
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-    window.removeEventListener('pagehide', handlePageHide);
-    window.removeEventListener('pageshow', handlePageShow);
-    document.removeEventListener('pause', handleCapacitorPause);
-    document.removeEventListener('resume', handleCapacitorResume);
-    if (capHandle) {
-      try {
-        void capHandle.remove();
-      } catch {
-        // Ignore cleanup errors
-      }
-      capHandle = null;
+    listeners.delete(onStateChange);
+    if (listeners.size === 0) {
+      detachUnderlyingListeners();
     }
   };
 }

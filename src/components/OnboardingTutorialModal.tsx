@@ -51,12 +51,12 @@ export const OnboardingTutorialModal: React.FC<OnboardingTutorialModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#020512]/72"
+      className="safe-area-all fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#020512]/72"
       role="dialog"
       aria-modal="true"
       aria-labelledby="tutorial-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-3xl bg-[#05091d]/96 border border-cyan-400/45 shadow-[0_0_45px_rgba(34,211,238,0.22)] overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-[#05091d]/96 border border-cyan-400/45 shadow-[0_0_45px_rgba(34,211,238,0.22)] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-cyan-500/20 bg-[#060b22] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

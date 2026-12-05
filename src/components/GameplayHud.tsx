@@ -25,7 +25,7 @@ interface PointerTrack {
   currentLane: number;
 }
 
-export const GameplayHud: React.FC<GameplayHudProps> = ({
+const GameplayHudBase: React.FC<GameplayHudProps> = ({
   song,
   stats,
   twoThumbMode = false,
@@ -206,7 +206,14 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
         </>
       )}
 
-      <div className="flex flex-col w-full">
+      <div
+        className="flex flex-col w-full"
+        style={{
+          paddingTop: 'var(--sat)',
+          paddingLeft: 'var(--sal)',
+          paddingRight: 'var(--sar)',
+        }}
+      >
         {/* Top Song Progress Bar */}
         <div className="relative w-full h-1.5 bg-[#040614]/90 border-b border-cyan-500/20">
           <div
@@ -393,46 +400,57 @@ export const GameplayHud: React.FC<GameplayHudProps> = ({
       {/* Bottom N-Lane Multi-Touch & Continuous Slide Arena (only on PC & horizontal tablets; phones & vertical tablets use direct 2.5D note touch) */}
       {panelsVisible && (
         <div
-          ref={arenaRef}
-          data-testid="gameplay-lane-panels"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUpOrCancel}
-          onPointerCancel={handlePointerUpOrCancel}
-          style={{ gridTemplateColumns: `repeat(${laneCount}, minmax(0, 1fr))` }}
-          className="w-full h-[32vh] sm:h-[18vh] md:h-[15vh] lg:h-[13vh] min-h-[72px] sm:min-h-[82px] max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto grid gap-1.5 sm:gap-2 px-2 sm:px-6 pb-2.5 sm:pb-3 pointer-events-auto touch-none"
+          className="w-full pointer-events-none"
+          style={{
+            paddingBottom: 'var(--sab)',
+            paddingLeft: 'var(--sal)',
+            paddingRight: 'var(--sar)',
+          }}
         >
-          {Array.from({ length: laneCount }).map((_, lane) => {
-            const isPressed =
-              Boolean(touchPressed[lane]) || Boolean(externalPressedLanes?.[lane]);
-            const isCyan = lane % 2 === 0;
-            return (
-              <div
-                key={lane}
-                className={`relative flex flex-col items-center justify-end pb-1.5 sm:pb-2 rounded-xl sm:rounded-2xl border transition-all duration-75 cursor-pointer ${
-                  isPressed
-                    ? isCyan
-                      ? 'bg-cyan-400/24 border-cyan-200 shadow-[inset_0_-18px_28px_rgba(34,211,238,0.32),0_0_18px_rgba(34,211,238,0.35)] -translate-y-0.5'
-                      : 'bg-fuchsia-400/24 border-fuchsia-200 shadow-[inset_0_-18px_28px_rgba(232,121,249,0.32),0_0_18px_rgba(232,121,249,0.35)] -translate-y-0.5'
-                    : 'bg-[#080d22]/34 hover:bg-white/[0.04] border-white/12'
-                }`}
-              >
-                <span
-                  className={`text-[10px] sm:text-[11px] font-mono-num font-bold px-2.5 py-0.5 rounded-lg border tracking-wider transition-all ${
+          <div
+            ref={arenaRef}
+            data-testid="gameplay-lane-panels"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUpOrCancel}
+            onPointerCancel={handlePointerUpOrCancel}
+            style={{ gridTemplateColumns: `repeat(${laneCount}, minmax(0, 1fr))` }}
+            className="w-full h-[32vh] sm:h-[18vh] md:h-[15vh] lg:h-[13vh] min-h-[72px] sm:min-h-[82px] max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto grid gap-1.5 sm:gap-2 px-2 sm:px-6 pb-2.5 sm:pb-3 pointer-events-auto touch-none"
+          >
+            {Array.from({ length: laneCount }).map((_, lane) => {
+              const isPressed =
+                Boolean(touchPressed[lane]) || Boolean(externalPressedLanes?.[lane]);
+              const isCyan = lane % 2 === 0;
+              return (
+                <div
+                  key={lane}
+                  className={`relative flex flex-col items-center justify-end pb-1.5 sm:pb-2 rounded-xl sm:rounded-2xl border transition-all duration-75 cursor-pointer ${
                     isPressed
                       ? isCyan
-                        ? 'bg-cyan-500/45 border-cyan-100 text-white shadow-[0_0_10px_rgba(34,211,238,0.6)]'
-                        : 'bg-fuchsia-500/45 border-fuchsia-100 text-white shadow-[0_0_10px_rgba(232,121,249,0.6)]'
-                      : 'bg-[#070b1e]/85 border-cyan-300/25 text-slate-200'
+                        ? 'bg-cyan-400/24 border-cyan-200 shadow-[inset_0_-18px_28px_rgba(34,211,238,0.32),0_0_18px_rgba(34,211,238,0.35)] -translate-y-0.5'
+                        : 'bg-fuchsia-400/24 border-fuchsia-200 shadow-[inset_0_-18px_28px_rgba(232,121,249,0.32),0_0_18px_rgba(232,121,249,0.35)] -translate-y-0.5'
+                      : 'bg-[#080d22]/34 hover:bg-white/[0.04] border-white/12'
                   }`}
                 >
-                  {keyLabels[lane]}
-                </span>
-              </div>
-            );
-          })}
+                  <span
+                    className={`text-[10px] sm:text-[11px] font-mono-num font-bold px-2.5 py-0.5 rounded-lg border tracking-wider transition-all ${
+                      isPressed
+                        ? isCyan
+                          ? 'bg-cyan-500/45 border-cyan-100 text-white shadow-[0_0_10px_rgba(34,211,238,0.6)]'
+                          : 'bg-fuchsia-500/45 border-fuchsia-100 text-white shadow-[0_0_10px_rgba(232,121,249,0.6)]'
+                        : 'bg-[#070b1e]/85 border-cyan-300/25 text-slate-200'
+                    }`}
+                  >
+                    {keyLabels[lane]}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
   );
 };
+
+export const GameplayHud = React.memo(GameplayHudBase);

@@ -270,7 +270,11 @@ export const IntroVideoScreen: React.FC<IntroVideoScreenProps> = ({
             video.muted = false;
             setMutedFallback(false);
           }}
-          className="fixed bottom-5 right-5 z-20 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black/75 border border-cyan-400/40 text-cyan-200 text-xs font-medium backdrop-blur-sm hover:border-cyan-300 transition-colors cursor-pointer"
+          className="fixed z-20 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black/75 border border-cyan-400/40 text-cyan-200 text-xs font-medium backdrop-blur-sm hover:border-cyan-300 transition-colors cursor-pointer"
+          style={{
+            bottom: 'calc(1.25rem + var(--sab))',
+            right: 'calc(1.25rem + var(--sar))',
+          }}
           aria-label="Activar sonido de presentación"
         >
           <Volume2 className="w-3.5 h-3.5 text-cyan-300" />
@@ -280,7 +284,7 @@ export const IntroVideoScreen: React.FC<IntroVideoScreenProps> = ({
 
       {/* Discrete control when Android WebView blocks autoplay */}
       {needsManualTap && !mediaError && !exiting && (
-        <div className="fixed inset-0 z-20 flex flex-col items-center justify-end pb-10 sm:pb-14 px-6 bg-black/35 pointer-events-auto">
+        <div className="safe-area-all fixed inset-0 z-20 flex flex-col items-center justify-end pb-10 sm:pb-14 px-6 bg-black/35 pointer-events-auto">
           <button
             type="button"
             onClick={handleManualStart}
@@ -294,7 +298,7 @@ export const IntroVideoScreen: React.FC<IntroVideoScreenProps> = ({
 
       {/* Real playback failure fallback (never confused with autoplay rejection) */}
       {mediaError && !exiting && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#040714]/95 p-6 pointer-events-auto">
+        <div className="safe-area-all fixed inset-0 z-20 flex items-center justify-center bg-[#040714]/95 p-6 pointer-events-auto">
           <div className="w-full max-w-sm rounded-2xl bg-[#080f26] border border-cyan-400/35 p-5 text-center space-y-4 shadow-2xl">
             <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
               <AlertCircle className="w-5 h-5 text-amber-300" />

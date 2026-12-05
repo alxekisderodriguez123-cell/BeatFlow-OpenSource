@@ -16,6 +16,56 @@ const COMMUNITY_LEVELS_KEY = 'beatflow_xanderai_levels_v1';
 const COMMUNITY_REPORTS_KEY = 'beatflow_xanderai_reports_v1';
 const COMMUNITY_FAVS_KEY = 'beatflow_xanderai_favs_v1';
 
+const COMMUNITY_DB_NAME = 'BeatflowHopCommunityDB';
+const COMMUNITY_DB_VERSION = 1;
+const STORE_COMMUNITY_LEVELS = 'community_levels';
+
+let communityDbPromise: Promise<IDBDatabase> | null = null;
+
+function openCommunityDb(): Promise<IDBDatabase> {
+  if (!communityDbPromise) {
+    communityDbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(COMMUNITY_DB_NAME, COMMUNITY_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_COMMUNITY_LEVELS)) {
+          db.createObjectStore(STORE_COMMUNITY_LEVELS, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          communityDbPromise = null;
+        };
+        db.onclose = () => {
+          communityDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onblocked = () => {
+        communityDbPromise = null;
+      };
+      req.onerror = () => {
+        communityDbPromise = null;
+        reject(req.error ?? new Error('No se pudo abrir BeatflowHopCommunityDB'));
+      };
+    });
+  }
+  return communityDbPromise;
+}
+
+function safeCommunitySetItem(key: string, value: string, label: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    console.warn(`[BeatflowCommunity] Error guardando ${label} en localStorage:`, err);
+    return false;
+  }
+}
+
 export interface CommunityRemoteAdapter {
   syncLevels?: () => Promise<CommunityLevelEntry[]>;
   syncMusic?: () => Promise<CommunityMusicTrack[]>;
@@ -197,9 +247,146 @@ class CommunityPlatformService {
   private previewPlayingId: string | null = null;
   private previewOnStop: (() => void) | null = null;
   private appInBackground = false;
+  private cachedLevels: CommunityLevelEntry[] | null = null;
+  private hydratePromise: Promise<void> | null = null;
+  private idbWriteQueue: Promise<void> = Promise.resolve();
 
   public registerRemoteAdapter(adapter: CommunityRemoteAdapter): void {
     this.remoteAdapter = adapter;
+  }
+
+  private readLegacyLocalStorageLevels(): CommunityLevelEntry[] {
+    if (typeof localStorage === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(COMMUNITY_LEVELS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as CommunityLevelEntry[];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((e) => ({
+        ...e,
+        level: migrateLevelDocument(e.level as unknown as Record<string, unknown>),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  public async hydrate(): Promise<void> {
+    if (this.hydratePromise) return this.hydratePromise;
+    if (typeof indexedDB === 'undefined') {
+      if (!this.cachedLevels) {
+        const legacy = this.readLegacyLocalStorageLevels();
+        this.cachedLevels = legacy.length > 0 ? legacy : buildInitialCommunityLevels();
+      }
+      return;
+    }
+
+    this.hydratePromise = (async () => {
+      try {
+        const db = await openCommunityDb();
+        const storedFromIdb = await new Promise<CommunityLevelEntry[]>((resolve, reject) => {
+          const tx = db.transaction(STORE_COMMUNITY_LEVELS, 'readonly');
+          const req = tx.objectStore(STORE_COMMUNITY_LEVELS).getAll();
+          req.onsuccess = () => resolve((req.result as CommunityLevelEntry[]) ?? []);
+          req.onerror = () => reject(req.error);
+        });
+
+        const legacyLevels = this.readLegacyLocalStorageLevels();
+        const byId = new Map<string, CommunityLevelEntry>();
+
+        for (const item of storedFromIdb) {
+          if (!item?.id || !item.level) continue;
+          byId.set(item.id, {
+            ...item,
+            level: migrateLevelDocument(item.level as unknown as Record<string, unknown>),
+          });
+        }
+
+        // Preserve any legacy entries not yet copied to IndexedDB (non-destructive)
+        let needsIdbSync = false;
+        for (const legacyItem of legacyLevels) {
+          if (!legacyItem?.id || !legacyItem.level) continue;
+          if (!byId.has(legacyItem.id)) {
+            byId.set(legacyItem.id, legacyItem);
+            needsIdbSync = true;
+          }
+        }
+
+        // Preserve any in-memory edits created before hydrate() settled
+        if (this.cachedLevels) {
+          for (const memItem of this.cachedLevels) {
+            if (!memItem?.id) continue;
+            if (!byId.has(memItem.id)) {
+              byId.set(memItem.id, memItem);
+              needsIdbSync = true;
+            }
+          }
+        }
+
+        if (byId.size === 0) {
+          for (const starter of buildInitialCommunityLevels()) {
+            byId.set(starter.id, starter);
+          }
+          needsIdbSync = true;
+        }
+
+        const merged = Array.from(byId.values());
+        this.cachedLevels = merged;
+
+        if (needsIdbSync) {
+          await this.persistLevelsToIndexedDb(merged);
+        }
+
+        // Clear heavy level JSON from localStorage ONLY after verifying IndexedDB stores every entry
+        if (legacyLevels.length > 0) {
+          const verifiedKeys = await new Promise<Set<string>>((resolve, reject) => {
+            const tx = db.transaction(STORE_COMMUNITY_LEVELS, 'readonly');
+            const req = tx.objectStore(STORE_COMMUNITY_LEVELS).getAllKeys();
+            req.onsuccess = () => {
+              const keys = (req.result as IDBValidKey[]) ?? [];
+              resolve(new Set(keys.map((k) => String(k))));
+            };
+            req.onerror = () => reject(req.error);
+          });
+          const allVerified = legacyLevels.every((item) => verifiedKeys.has(item.id));
+          if (allVerified) {
+            try {
+              localStorage.removeItem(COMMUNITY_LEVELS_KEY);
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[BeatflowCommunity] No se pudo hidratar desde IndexedDB:', err);
+        if (!this.cachedLevels) {
+          const legacy = this.readLegacyLocalStorageLevels();
+          this.cachedLevels = legacy.length > 0 ? legacy : buildInitialCommunityLevels();
+        }
+      }
+    })();
+
+    return this.hydratePromise;
+  }
+
+  private persistLevelsToIndexedDb(list: CommunityLevelEntry[]): Promise<void> {
+    if (typeof indexedDB === 'undefined') return Promise.resolve();
+    const snapshot = structuredClone(list);
+    this.idbWriteQueue = this.idbWriteQueue
+      .catch(() => undefined)
+      .then(async () => {
+        const db = await openCommunityDb();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_COMMUNITY_LEVELS, 'readwrite');
+          const store = tx.objectStore(STORE_COMMUNITY_LEVELS);
+          for (const entry of snapshot) {
+            store.put(entry);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('Error escribiendo niveles comunitarios'));
+        });
+      });
+    return this.idbWriteQueue;
   }
 
   public getMusicTracks(filters?: {
@@ -221,11 +408,7 @@ class CommunityPlatformService {
     }
     if (list.length === 0) {
       list = [...BUILTIN_COMMUNITY_MUSIC];
-      try {
-        localStorage.setItem(COMMUNITY_MUSIC_KEY, JSON.stringify(list));
-      } catch {
-        // ignore
-      }
+      safeCommunitySetItem(COMMUNITY_MUSIC_KEY, JSON.stringify(list), 'música comunitaria');
     }
 
     const favs = this.getFavoriteIds('music');
@@ -291,11 +474,7 @@ class CommunityPlatformService {
 
     const current = this.getAllRawMusic();
     const updated = [track, ...current];
-    try {
-      localStorage.setItem(COMMUNITY_MUSIC_KEY, JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+    safeCommunitySetItem(COMMUNITY_MUSIC_KEY, JSON.stringify(updated), 'pista comunitaria');
     return { ok: true, track };
   }
 
@@ -315,25 +494,7 @@ class CommunityPlatformService {
     sortBy?: 'popular' | 'rating' | 'recent';
     favoritesOnly?: boolean;
   }): CommunityLevelEntry[] {
-    let list: CommunityLevelEntry[] = [];
-    try {
-      const raw = localStorage.getItem(COMMUNITY_LEVELS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as CommunityLevelEntry[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          list = parsed.map((e) => ({
-            ...e,
-            level: migrateLevelDocument(e.level as unknown as Record<string, unknown>),
-          }));
-        }
-      }
-    } catch {
-      // ignore
-    }
-    if (list.length === 0) {
-      list = buildInitialCommunityLevels();
-      this.saveAllLevels(list);
-    }
+    const list = this.getRawAllLevels();
 
     const favs = this.getFavoriteIds('level');
     let res = list.filter((e) => e.moderationStatus !== 'removed');
@@ -364,11 +525,10 @@ class CommunityPlatformService {
   }
 
   private saveAllLevels(list: CommunityLevelEntry[]): void {
-    try {
-      localStorage.setItem(COMMUNITY_LEVELS_KEY, JSON.stringify(list));
-    } catch {
-      // ignore
-    }
+    this.cachedLevels = list;
+    void this.persistLevelsToIndexedDb(list).catch((err) => {
+      console.warn('[BeatflowCommunity] Error guardando niveles en IndexedDB:', err);
+    });
   }
 
   public publishLevel(
@@ -460,11 +620,7 @@ class CommunityPlatformService {
       const all = this.getAllRawMusic().map((t) =>
         t.id === id ? { ...t, [field]: t[field] + 1 } : t,
       );
-      try {
-        localStorage.setItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all));
-      } catch {
-        // ignore
-      }
+      safeCommunitySetItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all), 'estadísticas musicales');
     }
   }
 
@@ -495,11 +651,7 @@ class CommunityPlatformService {
     const nextList = exists ? list.filter((x) => x !== id) : [...list, id];
     if (kind === 'level') data.level = nextList;
     else data.music = nextList;
-    try {
-      localStorage.setItem(COMMUNITY_FAVS_KEY, JSON.stringify(data));
-    } catch {
-      // ignore
-    }
+    safeCommunitySetItem(COMMUNITY_FAVS_KEY, JSON.stringify(data), 'favoritos comunitarios');
 
     if (kind === 'level') {
       const all = this.getRawAllLevels().map((e) =>
@@ -510,11 +662,7 @@ class CommunityPlatformService {
       const all = this.getAllRawMusic().map((t) =>
         t.id === id ? { ...t, favorites: Math.max(0, t.favorites + (exists ? -1 : 1)) } : t,
       );
-      try {
-        localStorage.setItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all));
-      } catch {
-        // ignore
-      }
+      safeCommunitySetItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all), 'favoritos musicales');
     }
     return !exists;
   }
@@ -537,7 +685,11 @@ class CommunityPlatformService {
     try {
       const raw = localStorage.getItem(COMMUNITY_REPORTS_KEY);
       const list = raw ? (JSON.parse(raw) as ModerationReport[]) : [];
-      localStorage.setItem(COMMUNITY_REPORTS_KEY, JSON.stringify([report, ...list].slice(0, 100)));
+      safeCommunitySetItem(
+        COMMUNITY_REPORTS_KEY,
+        JSON.stringify([report, ...list].slice(0, 100)),
+        'reportes',
+      );
     } catch {
       // ignore
     }
@@ -560,24 +712,26 @@ class CommunityPlatformService {
           input.reason === 'unauthorized_newgrounds' || count >= 2 ? 'removed' : 'under_review';
         return { ...t, reportCount: count, moderationStatus: status };
       });
-      try {
-        localStorage.setItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all));
-      } catch {
-        // ignore
-      }
+      safeCommunitySetItem(COMMUNITY_MUSIC_KEY, JSON.stringify(all), 'moderación musical');
     }
 
     return report;
   }
 
   private getRawAllLevels(): CommunityLevelEntry[] {
-    try {
-      const raw = localStorage.getItem(COMMUNITY_LEVELS_KEY);
-      if (raw) return JSON.parse(raw) as CommunityLevelEntry[];
-    } catch {
-      // ignore
+    if (this.cachedLevels && this.cachedLevels.length > 0) {
+      return this.cachedLevels;
     }
-    return buildInitialCommunityLevels();
+    const legacy = this.readLegacyLocalStorageLevels();
+    if (legacy.length > 0) {
+      this.cachedLevels = legacy;
+      void this.hydrate();
+      return legacy;
+    }
+    const starters = buildInitialCommunityLevels();
+    this.cachedLevels = starters;
+    void this.hydrate();
+    return starters;
   }
 
   /**

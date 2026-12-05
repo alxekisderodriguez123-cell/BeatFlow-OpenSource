@@ -6,6 +6,10 @@
     --font-display: 'Chakra Petch', sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --sat: env(safe-area-inset-top, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
   }
 
   html,
@@ -22,6 +26,32 @@
     -webkit-tap-highlight-color: transparent;
     user-select: none;
   }
+}
+
+.safe-area-all {
+  padding-top: var(--sat);
+  padding-right: var(--sar);
+  padding-bottom: var(--sab);
+  padding-left: var(--sal);
+}
+
+.safe-area-x {
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+}
+
+.safe-header-bar {
+  padding-top: var(--sat);
+  padding-left: max(1rem, var(--sal));
+  padding-right: max(1rem, var(--sar));
+  min-height: calc(3.5rem + var(--sat));
+}
+
+.safe-bottom-nav {
+  padding-bottom: var(--sab);
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+  min-height: calc(4rem + var(--sab));
 }
 
 .font-display {

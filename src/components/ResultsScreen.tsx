@@ -28,12 +28,13 @@ export const ResultsScreen: React.FC<ResultsScreenProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 overflow-y-auto ${
+      className={`safe-area-all fixed inset-0 z-40 flex items-center justify-center overflow-y-auto ${
         isVictory
           ? 'bg-gradient-to-b from-[#07153a]/95 via-[#070b22]/96 to-[#050714]/98'
           : 'bg-gradient-to-b from-[#2b0718]/95 via-[#130618]/96 to-[#050714]/98'
       }`}
     >
+      <div className="w-full min-h-full flex items-center justify-center p-3 sm:p-4">
       <div
         className={`w-full max-w-md rounded-3xl p-5 sm:p-6 border my-auto ${
           isVictory
@@ -202,6 +203,7 @@ export const ResultsScreen: React.FC<ResultsScreenProps> = ({
             <span>Volver al menú</span>
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

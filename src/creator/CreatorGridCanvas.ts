@@ -163,7 +163,18 @@ export class CreatorGridCanvas {
       this.recomputeMaxObjEnd();
     }
     if (params.selectedIds !== undefined) {
-      this.selectedIds = new Set(params.selectedIds);
+      let changed = params.selectedIds.length !== this.selectedIds.size;
+      if (!changed) {
+        for (let i = 0; i < params.selectedIds.length; i++) {
+          if (!this.selectedIds.has(params.selectedIds[i])) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        this.selectedIds = new Set(params.selectedIds);
+      }
     }
     if (params.mainTab !== undefined) this.mainTab = params.mainTab;
     if (params.editTool !== undefined) this.editTool = params.editTool;
@@ -952,17 +963,8 @@ export class CreatorGridCanvas {
                 ? 'diamond'
                 : 'square');
 
-        const fillStyle = useCombo
-          ? (() => {
-              const g = ctx.createLinearGradient(cx - half, baseY - half, cx + half, baseY + half);
-              g.addColorStop(0, primary);
-              g.addColorStop(1, secondary);
-              return g;
-            })()
-          : primary;
-
         ctx.save();
-        ctx.fillStyle = fillStyle;
+        ctx.fillStyle = primary;
         ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.72)';
         ctx.lineWidth = isSelected ? 2.6 : 1.4;
 
@@ -977,6 +979,12 @@ export class CreatorGridCanvas {
           ctx.beginPath();
           ctx.arc(cx, baseY, half * 0.82, 0, Math.PI * 2);
           ctx.fill();
+          if (useCombo) {
+            ctx.fillStyle = secondary;
+            ctx.beginPath();
+            ctx.arc(cx, baseY, half * 0.44, 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.stroke();
         } else if (casillaShape === 'triangle') {
           const r = half * 0.92;
@@ -986,6 +994,15 @@ export class CreatorGridCanvas {
           ctx.lineTo(cx - r * 0.92, baseY + r * 0.72);
           ctx.closePath();
           ctx.fill();
+          if (useCombo) {
+            ctx.fillStyle = secondary;
+            ctx.beginPath();
+            ctx.moveTo(cx, baseY - r * 0.55);
+            ctx.lineTo(cx + r * 0.48, baseY + r * 0.36);
+            ctx.lineTo(cx - r * 0.48, baseY + r * 0.36);
+            ctx.closePath();
+            ctx.fill();
+          }
           ctx.stroke();
         } else if (casillaShape === 'diamond') {
           const r = half * 0.92;
@@ -996,12 +1013,36 @@ export class CreatorGridCanvas {
           ctx.lineTo(cx - r, baseY);
           ctx.closePath();
           ctx.fill();
+          if (useCombo) {
+            const r2 = r * 0.5;
+            ctx.fillStyle = secondary;
+            ctx.beginPath();
+            ctx.moveTo(cx, baseY - r2);
+            ctx.lineTo(cx + r2, baseY);
+            ctx.lineTo(cx, baseY + r2);
+            ctx.lineTo(cx - r2, baseY);
+            ctx.closePath();
+            ctx.fill();
+          }
           ctx.stroke();
         } else {
           // square or long head
           const hBox = isLong ? 22 : half * 1.48;
           this.roundRectPath(ctx, cx - half, baseY - hBox / 2, size, hBox, 7);
           ctx.fill();
+          if (useCombo) {
+            ctx.fillStyle = secondary;
+            this.roundRectPath(
+              ctx,
+              cx - half + 4,
+              baseY - hBox / 2 + 4,
+              Math.max(6, size - 8),
+              Math.max(4, hBox * 0.36),
+              4,
+            );
+            ctx.fill();
+          }
+          this.roundRectPath(ctx, cx - half, baseY - hBox / 2, size, hBox, 7);
           ctx.stroke();
         }
 
@@ -1124,9 +1165,20 @@ export class CreatorGridCanvas {
       return pts;
     }
 
-    const wps = [...(obj.noteData?.slideWaypoints ?? [])].sort(
-      (a, b) => a.timeOffset - b.timeOffset,
-    );
+    const rawWps = obj.noteData?.slideWaypoints;
+    let wps = rawWps ?? [];
+    if (wps.length > 1) {
+      let needsSort = false;
+      for (let i = 1; i < wps.length; i++) {
+        if (wps[i].timeOffset < wps[i - 1].timeOffset) {
+          needsSort = true;
+          break;
+        }
+      }
+      if (needsSort) {
+        wps = [...wps].sort((a, b) => a.timeOffset - b.timeOffset);
+      }
+    }
 
     if (wps.length > 0) {
       for (const wp of wps) {

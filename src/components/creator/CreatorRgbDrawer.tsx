@@ -122,11 +122,19 @@ export const CreatorRgbDrawer: React.FC<CreatorRgbDrawerProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center sm:justify-end"
+      style={{
+        paddingTop: 'var(--sat)',
+        paddingLeft: 'var(--sal)',
+        paddingRight: 'var(--sar)',
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:w-96 max-h-[82vh] sm:h-full sm:max-h-full flex flex-col rounded-t-2xl sm:rounded-none sm:rounded-l-2xl bg-[#070b1e] border-t sm:border-t-0 sm:border-l border-cyan-400/35 shadow-2xl overflow-hidden">
+      <div
+        className="w-full sm:w-96 max-h-[82vh] sm:h-full sm:max-h-full flex flex-col rounded-t-2xl sm:rounded-none sm:rounded-l-2xl bg-[#070b1e] border-t sm:border-t-0 sm:border-l border-cyan-400/35 shadow-2xl overflow-hidden"
+        style={{ paddingBottom: 'var(--sab)' }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2 min-w-0">

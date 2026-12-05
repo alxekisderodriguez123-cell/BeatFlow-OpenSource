@@ -1,5 +1,6 @@
 import {
   cleanTrackNameFromFilename,
+  downscaleCoverArtDataUrl,
   extractPaletteFromCoverArt,
   parseMp3Id3Tags,
 } from './id3Parser';
@@ -15,21 +16,42 @@ interface StoredBlobRecord {
   blob: Blob;
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_META)) {
-        db.createObjectStore(STORE_META, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(STORE_BLOBS)) {
-        db.createObjectStore(STORE_BLOBS, { keyPath: 'id' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('No se pudo abrir IndexedDB'));
-  });
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_META)) {
+          db.createObjectStore(STORE_META, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORE_BLOBS)) {
+          db.createObjectStore(STORE_BLOBS, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onblocked = () => {
+        dbPromise = null;
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error ?? new Error('No se pudo abrir IndexedDB'));
+      };
+    });
+  }
+  return dbPromise;
 }
 
 export async function getAllSongs(): Promise<SongMetadata[]> {
@@ -231,15 +253,31 @@ export async function importAudioBlobToLibrary(params: {
     return existingMeta;
   }
 
+  // Backward-compatible lookup for legacy file-signature song IDs so ZIP imports don't duplicate
+  const allSongs = await getAllSongs();
+  const candidates = allSongs.filter(
+    (s) => s.fileSize === params.blob.size && s.fileName === params.fileName,
+  );
+  for (const candidate of candidates) {
+    const candidateBlob = await getSongBlob(candidate.id);
+    if (!candidateBlob) continue;
+    const candidateBuf = await candidateBlob.arrayBuffer();
+    const candidateContentId = await createContentSongId(candidateBuf, candidate.fileName);
+    if (candidateContentId === id) {
+      return candidate;
+    }
+  }
+
   const mime = params.mimeType || params.blob.type || 'audio/mpeg';
   const storedBlob = new Blob([arrayBuffer], { type: mime });
   const id3 = parseMp3Id3Tags(arrayBuffer);
+  const compactCoverArt = await downscaleCoverArtDataUrl(id3.coverArtDataUrl, 256, 0.82);
   const fallback = cleanTrackNameFromFilename(params.fileName);
   const measured = await measureAudioDuration(storedBlob);
   const duration = measured > 0 ? measured : Math.max(0, params.durationSec ?? 0);
   const palette =
     params.palette ??
-    (await extractPaletteFromCoverArt(id3.coverArtDataUrl));
+    (await extractPaletteFromCoverArt(compactCoverArt ?? id3.coverArtDataUrl));
 
   const metadata: SongMetadata = {
     id,
@@ -249,7 +287,7 @@ export async function importAudioBlobToLibrary(params: {
     fileName: params.fileName,
     fileSize: storedBlob.size,
     duration,
-    coverArtDataUrl: id3.coverArtDataUrl,
+    coverArtDataUrl: compactCoverArt,
     palette,
     addedAt: Date.now(),
     isFavorite: false,
@@ -261,13 +299,17 @@ export async function importAudioBlobToLibrary(params: {
     tx.objectStore(STORE_META).put(metadata);
     tx.objectStore(STORE_BLOBS).put({ id, blob: storedBlob });
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error ?? new Error('Error guardando audio en IndexedDB'));
   });
 
   return metadata;
 }
 
-function createSongId(file: File): string {
+/**
+ * Legacy file-signature ID calculator preserved exclusively for backward-compatible
+ * lookup of songs imported before unified content-hash IDs.
+ */
+function computeLegacyFileSongId(file: File): string {
   const base = `${file.name}_${file.size}_${file.lastModified}`;
   let hash = 2166136261;
   for (let i = 0; i < base.length; i++) {
@@ -283,7 +325,7 @@ export async function importMp3Files(
 ): Promise<{ imported: SongMetadata[]; skipped: string[] }> {
   const fileArr = Array.from(files);
   const existingSongs = await getAllSongs();
-  const existingIds = new Set(existingSongs.map((s) => s.id));
+  const existingById = new Map(existingSongs.map((s) => [s.id, s]));
 
   const imported: SongMetadata[] = [];
   const skipped: string[] = [];
@@ -301,19 +343,35 @@ export async function importMp3Files(
       continue;
     }
 
-    const id = createSongId(file);
-    if (existingIds.has(id)) {
-      const existing = existingSongs.find((s) => s.id === id);
-      if (existing) imported.push(existing);
-      continue;
+    // Preserve any pre-existing record identified with the legacy file-signature ID
+    const legacyId = computeLegacyFileSongId(file);
+    const legacyExisting = existingById.get(legacyId);
+    if (legacyExisting) {
+      const legacyBlob = await getSongBlob(legacyId);
+      if (legacyBlob && legacyBlob.size === file.size) {
+        imported.push(legacyExisting);
+        continue;
+      }
     }
 
     try {
       const arrayBuffer = await file.arrayBuffer();
+      const id = await createContentSongId(arrayBuffer, file.name);
+
+      const contentExisting = existingById.get(id);
+      if (contentExisting) {
+        const existingBlob = await getSongBlob(id);
+        if (existingBlob && existingBlob.size === file.size) {
+          imported.push(contentExisting);
+          continue;
+        }
+      }
+
       const id3 = parseMp3Id3Tags(arrayBuffer);
+      const compactCoverArt = await downscaleCoverArtDataUrl(id3.coverArtDataUrl, 256, 0.82);
       const fallback = cleanTrackNameFromFilename(file.name);
       const duration = await measureAudioDuration(file);
-      const palette = await extractPaletteFromCoverArt(id3.coverArtDataUrl);
+      const palette = await extractPaletteFromCoverArt(compactCoverArt ?? id3.coverArtDataUrl);
 
       const metadata: SongMetadata = {
         id,
@@ -323,7 +381,7 @@ export async function importMp3Files(
         fileName: file.name,
         fileSize: file.size,
         duration,
-        coverArtDataUrl: id3.coverArtDataUrl,
+        coverArtDataUrl: compactCoverArt,
         palette,
         addedAt: Date.now() + i,
         isFavorite: false,
@@ -335,10 +393,10 @@ export async function importMp3Files(
         tx.objectStore(STORE_META).put(metadata);
         tx.objectStore(STORE_BLOBS).put({ id, blob: file });
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error ?? new Error('Error guardando MP3 en IndexedDB'));
       });
 
-      existingIds.add(id);
+      existingById.set(id, metadata);
       imported.push(metadata);
     } catch {
       skipped.push(file.name);

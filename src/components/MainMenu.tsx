@@ -232,8 +232,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     <div
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className="relative z-10 flex flex-col w-full h-full px-4 py-3 sm:px-8 sm:py-4 lg:px-12 lg:py-5 overflow-hidden"
+      className="safe-area-all relative z-10 flex flex-col w-full h-full overflow-hidden"
     >
+      <div className="flex flex-col w-full h-full px-4 py-3 sm:px-8 sm:py-4 lg:px-12 lg:py-5 overflow-hidden">
       {/* Lightweight ambient HUD sparks */}
       {animationsOn && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -599,6 +600,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {/* Bottom Control Hint & Studio Credit */}
       <div className="relative z-10 pt-2 text-center text-[11px] sm:text-xs font-medium text-cyan-100/80 tracking-wider drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)] shrink-0">
         XanderAI Games · Toca directamente los carriles · Teclado D · F · J · K · Esc Pausa
+      </div>
       </div>
     </div>
   );

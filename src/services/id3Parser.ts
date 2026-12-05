@@ -672,3 +672,60 @@ export async function extractPaletteFromCoverArt(
     img.src = coverArtDataUrl;
   });
 }
+
+/**
+ * Downscales large embedded ID3 APIC cover images (often 1-4 MB) into compact 256px JPEG thumbnails
+ * (~10-25 KB) to prevent memory bloat and storage pressure while preserving crisp UI cover quality.
+ */
+export async function downscaleCoverArtDataUrl(
+  coverArtDataUrl?: string,
+  maxDimension = 256,
+  quality = 0.82,
+): Promise<string | undefined> {
+  if (!coverArtDataUrl) return undefined;
+  if (
+    coverArtDataUrl.length <= 28_000 ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    return coverArtDataUrl;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const srcW = img.naturalWidth || img.width;
+        const srcH = img.naturalHeight || img.height;
+        if (!srcW || !srcH) {
+          resolve(coverArtDataUrl);
+          return;
+        }
+        const scale = Math.min(1, maxDimension / Math.max(srcW, srcH));
+        const targetW = Math.max(1, Math.round(srcW * scale));
+        const targetH = Math.max(1, Math.round(srcH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(coverArtDataUrl);
+          return;
+        }
+        ctx.fillStyle = '#090e24';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const compact = canvas.toDataURL('image/jpeg', quality);
+        resolve(compact.length < coverArtDataUrl.length ? compact : coverArtDataUrl);
+      } catch {
+        resolve(coverArtDataUrl);
+      }
+    };
+    img.onerror = () => resolve(coverArtDataUrl);
+    img.src = coverArtDataUrl;
+  });
+}

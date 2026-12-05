@@ -13,14 +13,24 @@ import {
 } from 'lucide-react';
 import { clearAllRecords, loadAllSongStats } from '../services/recordsStorage';
 import { DIFFICULTY_LABELS } from '../game/presets';
+import type { SongMetadata } from '../types/game';
 
 interface RecordsViewProps {
+  songs?: SongMetadata[];
   onNavigate: (screen: 'menu' | 'music' | 'records' | 'settings') => void;
 }
 
-export const RecordsView: React.FC<RecordsViewProps> = ({ onNavigate }) => {
+export const RecordsView: React.FC<RecordsViewProps> = ({ songs = [], onNavigate }) => {
   const [version, setVersion] = useState(0);
   const [expandedSongId, setExpandedSongId] = useState<string | null>(null);
+
+  const coverBySongId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of songs) {
+      if (s.coverArtDataUrl) map.set(s.id, s.coverArtDataUrl);
+    }
+    return map;
+  }, [songs]);
 
   const statsList = useMemo(() => {
     const all = loadAllSongStats();
@@ -48,7 +58,7 @@ export const RecordsView: React.FC<RecordsViewProps> = ({ onNavigate }) => {
 
   return (
     <div className="relative z-10 flex flex-col w-full h-full bg-[#060919]/94">
-      <header className="flex items-center justify-between px-4 sm:px-6 h-14 border-b border-cyan-500/20 bg-slate-950/90 shrink-0">
+      <header className="safe-header-bar flex items-center justify-between sm:px-6 border-b border-cyan-500/20 bg-slate-950/90 shrink-0">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -75,8 +85,9 @@ export const RecordsView: React.FC<RecordsViewProps> = ({ onNavigate }) => {
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto beatflow-scroll px-4 sm:px-6 py-4">
-        <div className="max-w-4xl mx-auto space-y-5">
+      <div className="flex-1 overflow-y-auto beatflow-scroll safe-area-x">
+        <div className="px-4 sm:px-6 py-4">
+          <div className="max-w-4xl mx-auto space-y-5">
           {/* Summary Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3.5 rounded-2xl bg-slate-950/85 border border-amber-400/30">
@@ -145,18 +156,21 @@ export const RecordsView: React.FC<RecordsViewProps> = ({ onNavigate }) => {
                       <div className="font-mono-num text-sm font-bold text-cyan-300 w-6 text-center shrink-0">
                         #{idx + 1}
                       </div>
-                      {item.coverArtDataUrl ? (
-                        <img
-                          src={item.coverArtDataUrl}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/10"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center shrink-0">
-                          <Disc3 className="w-5 h-5 text-cyan-400" />
-                        </div>
-                      )}
+                      {(() => {
+                        const coverSrc = coverBySongId.get(item.songId) ?? item.coverArtDataUrl;
+                        return coverSrc ? (
+                          <img
+                            src={coverSrc}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/10"
+                          />
+                        ) : (
+                          <div className="w-11 h-11 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center shrink-0">
+                            <Disc3 className="w-5 h-5 text-cyan-400" />
+                          </div>
+                        );
+                      })()}
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-bold text-white truncate">{item.title}</div>
                         <div className="text-xs text-slate-400 truncate">
@@ -214,11 +228,12 @@ export const RecordsView: React.FC<RecordsViewProps> = ({ onNavigate }) => {
               })}
             </div>
           )}
+          </div>
         </div>
       </div>
 
       {/* Bottom Tab Navigation */}
-      <nav className="grid grid-cols-4 h-16 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
+      <nav className="safe-bottom-nav grid grid-cols-4 bg-slate-950/95 border-t border-cyan-500/20 shrink-0">
         <button
           type="button"
           onClick={() => onNavigate('menu')}

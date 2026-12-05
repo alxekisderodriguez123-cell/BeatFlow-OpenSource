@@ -2,6 +2,8 @@ import type { SongMetadata } from '../types/game';
 import { getAllSongs } from './musicStorage';
 import { getOverallBestScore, loadSelectedSongId, loadSettings } from './recordsStorage';
 import { menuAmbientAudio } from './menuAmbientAudio';
+import { communityPlatform } from './communityPlatform';
+import { cleanupStaleAndroidCacheExports } from '../creator/LevelPackageZip';
 
 export const OFFICIAL_LOGO_URL = '/assets/branding/logo/beatflow-hop-logo.jpg';
 export const OFFICIAL_LOADING_BG_URL = '/assets/branding/images/loading-bg.jpg';
@@ -127,7 +129,11 @@ class AppInitializerService {
           loadSettings();
           const best = getOverallBestScore();
           const savedSelectedId = loadSelectedSongId();
-          const songs = await getAllSongs();
+          const [songs] = await Promise.all([
+            getAllSongs(),
+            communityPlatform.hydrate(),
+            cleanupStaleAndroidCacheExports({ maxAgeMs: 30_000, keepLatest: 0 }),
+          ]);
           this.snapshot = {
             ...this.snapshot,
             songs,

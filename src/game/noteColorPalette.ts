@@ -66,6 +66,29 @@ export function normalizeThemeKey(theme: EnvironmentTheme): OfficialEnvironmentT
   }
 }
 
+const MAX_HEX_PARSE_CACHE = 512;
+const MAX_NOTE_HEX_CACHE = 1024;
+
+function setLruCache<K, V>(cache: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= maxSize) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
+
+function quantizeHexChannelKey(hex: string): string {
+  const rgb = hexToRgb(hex);
+  const r = rgb.r >> 2;
+  const g = rgb.g >> 2;
+  const b = rgb.b >> 2;
+  return `${r}.${g}.${b}`;
+}
+
 export function hexToRgb(hex: string): RgbColor {
   const cached = hexParseCache.get(hex);
   if (cached) return cached;
@@ -84,9 +107,7 @@ export function hexToRgb(hex: string): RgbColor {
       b: parseInt(clean[2] + clean[2], 16),
     };
   }
-  if (hexParseCache.size < 512) {
-    hexParseCache.set(hex, rgb);
-  }
+  setLruCache(hexParseCache, hex, rgb, MAX_HEX_PARSE_CACHE);
   return rgb;
 }
 
@@ -278,40 +299,64 @@ export function resolveNoteColorHex(
   worldTheme: EnvironmentTheme = 'cyberpunk',
 ): string {
   const normTheme = normalizeThemeKey(worldTheme);
-  const cacheKey = `${noteId}|${lane}|${kind}|${primaryHex}|${secondaryHex}|${accentHex}|${normTheme}`;
-  const cached = noteHexCache.get(cacheKey);
-  if (cached) return cached;
+  const worldIndices = WORLD_COMPLEMENT_INDEX_SETS[normTheme] ?? WORLD_COMPLEMENT_INDEX_SETS.cyberpunk;
 
-  let resolved: string;
+  let bucketKey: string;
+  let swatchHex: string | null = null;
+  let slotKind = 0; // 0 = slide, 1 = hold, 2 = tap primary, 3 = tap secondary, 4 = tap accent, 5 = tap swatch
+
   if (kind === 'slide') {
-    resolved = ensureContrastFloorHex(lerpHex(SLIDE_HEX, primaryHex, 0.24));
-  } else if (kind === 'hold') {
-    const worldIndices = WORLD_COMPLEMENT_INDEX_SETS[normTheme] ?? WORLD_COMPLEMENT_INDEX_SETS.cyberpunk;
-    const seed = stableHash(Math.imul(noteId + 1, 73856093) ^ Math.imul(lane + 1, 19349663));
-    const swatch = HARMONIC_TILE_HEXES[worldIndices[seed % worldIndices.length]];
-    resolved = ensureContrastFloorHex(lerpHex(lerpHex(swatch, secondaryHex, 0.35), HOLD_ACCENT_HEX, 0.16));
+    bucketKey = `s|${quantizeHexChannelKey(primaryHex)}`;
+    slotKind = 0;
   } else {
-    const worldIndices = WORLD_COMPLEMENT_INDEX_SETS[normTheme] ?? WORLD_COMPLEMENT_INDEX_SETS.cyberpunk;
     const seed = stableHash(Math.imul(noteId + 1, 73856093) ^ Math.imul(lane + 1, 19349663));
-    const pickSlot = seed % 9;
-
-    if (pickSlot === 0) {
-      resolved = ensureContrastFloorHex(primaryHex);
-    } else if (pickSlot === 1) {
-      resolved = ensureContrastFloorHex(secondaryHex);
-    } else if (pickSlot === 2) {
-      resolved = ensureContrastFloorHex(accentHex);
+    if (kind === 'hold') {
+      const worldSlot = seed % worldIndices.length;
+      const swatchIdx = worldIndices[worldSlot];
+      swatchHex = HARMONIC_TILE_HEXES[swatchIdx];
+      bucketKey = `h${swatchIdx}|${quantizeHexChannelKey(secondaryHex)}`;
+      slotKind = 1;
     } else {
-      const swatchIdx = worldIndices[(seed >>> 3) % worldIndices.length];
-      const swatch = HARMONIC_TILE_HEXES[swatchIdx];
-      const songAnchor = pickSlot % 2 === 0 ? primaryHex : secondaryHex;
-      resolved = ensureContrastFloorHex(lerpHex(swatch, songAnchor, 0.18));
+      const pickSlot = seed % 9;
+      if (pickSlot === 0) {
+        bucketKey = `tp|${quantizeHexChannelKey(primaryHex)}`;
+        slotKind = 2;
+      } else if (pickSlot === 1) {
+        bucketKey = `ts|${quantizeHexChannelKey(secondaryHex)}`;
+        slotKind = 3;
+      } else if (pickSlot === 2) {
+        bucketKey = `ta|${quantizeHexChannelKey(accentHex)}`;
+        slotKind = 4;
+      } else {
+        const swatchIdx = worldIndices[(seed >>> 3) % worldIndices.length];
+        const usePrimaryAnchor = pickSlot % 2 === 0;
+        swatchHex = HARMONIC_TILE_HEXES[swatchIdx];
+        const anchorHex = usePrimaryAnchor ? primaryHex : secondaryHex;
+        bucketKey = `tw${swatchIdx}.${usePrimaryAnchor ? 1 : 0}|${quantizeHexChannelKey(anchorHex)}`;
+        slotKind = usePrimaryAnchor ? 5 : 6;
+      }
     }
   }
 
-  if (noteHexCache.size > 2048) {
-    noteHexCache.clear();
+  const cached = noteHexCache.get(bucketKey);
+  if (cached) return cached;
+
+  let resolved: string;
+  if (slotKind === 0) {
+    resolved = ensureContrastFloorHex(lerpHex(SLIDE_HEX, primaryHex, 0.24));
+  } else if (slotKind === 1) {
+    resolved = ensureContrastFloorHex(lerpHex(lerpHex(swatchHex!, secondaryHex, 0.35), HOLD_ACCENT_HEX, 0.16));
+  } else if (slotKind === 2) {
+    resolved = ensureContrastFloorHex(primaryHex);
+  } else if (slotKind === 3) {
+    resolved = ensureContrastFloorHex(secondaryHex);
+  } else if (slotKind === 4) {
+    resolved = ensureContrastFloorHex(accentHex);
+  } else {
+    const songAnchor = slotKind === 5 ? primaryHex : secondaryHex;
+    resolved = ensureContrastFloorHex(lerpHex(swatchHex!, songAnchor, 0.18));
   }
-  noteHexCache.set(cacheKey, resolved);
+
+  setLruCache(noteHexCache, bucketKey, resolved, MAX_NOTE_HEX_CACHE);
   return resolved;
 }

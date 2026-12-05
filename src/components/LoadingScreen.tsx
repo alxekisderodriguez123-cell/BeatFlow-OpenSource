@@ -130,7 +130,15 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ onExitStart, onRea
       />
 
       {/* Independent Interactive Loading Overlay */}
-      <div className="relative z-10 flex flex-col items-center justify-between w-full h-full px-5 pt-6 pb-12 sm:px-8 sm:pt-10 sm:pb-14">
+      <div
+        className="relative z-10 flex flex-col items-center justify-between w-full h-full px-5 pt-6 pb-12 sm:px-8 sm:pt-10 sm:pb-14"
+        style={{
+          paddingTop: 'calc(1.5rem + var(--sat))',
+          paddingBottom: 'calc(2.5rem + var(--sab))',
+          paddingLeft: 'calc(1.25rem + var(--sal))',
+          paddingRight: 'calc(1.25rem + var(--sar))',
+        }}
+      >
         {/* Top Discrete Studio Lockup */}
         <div className="flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#05091d]/65 border border-cyan-400/25 backdrop-blur-sm">
           <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />

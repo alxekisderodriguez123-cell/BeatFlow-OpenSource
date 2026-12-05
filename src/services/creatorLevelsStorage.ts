@@ -157,7 +157,20 @@ function openCreatorDb(): Promise<IDBDatabase> {
           db.createObjectStore(STORE_META, { keyPath: 'key' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onblocked = () => {
+        dbPromise = null;
+      };
       req.onerror = () => {
         dbPromise = null;
         reject(req.error ?? new Error('No se pudo abrir la base de datos de niveles.'));

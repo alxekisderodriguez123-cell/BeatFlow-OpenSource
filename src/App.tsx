@@ -977,6 +977,7 @@ export default function App() {
 
       {bootPhase === 'ready' && screen === 'records' && (
         <RecordsView
+          songs={songs}
           onNavigate={(s) => {
             audioEngine.playUiTick();
             setScreen(s);

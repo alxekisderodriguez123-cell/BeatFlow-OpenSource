@@ -149,8 +149,11 @@ export const LevelSetupModal: React.FC<LevelSetupModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/78 p-0 sm:p-4">
-      <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#090e24] border border-cyan-400/35 shadow-[0_0_40px_rgba(34,211,238,0.2)] overflow-hidden">
+    <div className="safe-area-all fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/78 sm:p-4">
+      <div
+        className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#090e24] border border-cyan-400/35 shadow-[0_0_40px_rgba(34,211,238,0.2)] overflow-hidden"
+        style={{ paddingBottom: 'var(--sab)' }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-3 min-w-0">

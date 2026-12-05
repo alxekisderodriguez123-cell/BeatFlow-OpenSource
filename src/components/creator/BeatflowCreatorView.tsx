@@ -199,6 +199,17 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
   const [categoryTab, setCategoryTab] = useState<CreatorCategoryId>('casillas');
   const [activeBuildItemId, setActiveBuildItemId] = useState<string>('casilla_square');
   const [cursorTime, setCursorTime] = useState(0);
+  const cursorTimeRef = useRef(0);
+  const lastCursorUiSyncRef = useRef(0);
+  const lastViewportUiSyncRef = useRef(0);
+  const syncCursorTimeUi = useCallback((nextTime: number, force = false) => {
+    cursorTimeRef.current = nextTime;
+    const now = performance.now();
+    if (force || now - lastCursorUiSyncRef.current >= 70) {
+      lastCursorUiSyncRef.current = now;
+      setCursorTime(nextTime);
+    }
+  }, []);
   const [viewportMetrics, setViewportMetrics] = useState({
     scrollTimeSec: 0,
     visibleDurationSec: 4,
@@ -423,7 +434,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
       activeLevelIdRef.current = target.levelId;
       pendingAutosaveDocRef.current = null;
       if (target.levelId !== previousId) {
-        setCursorTime(0);
+        syncCursorTimeUi(0, true);
         gridCtrlRef.current?.setScrollTime(0);
       }
       syncPublishFormFromLevel(target);
@@ -545,13 +556,15 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         refreshSnapshot(changed);
       },
       onScrollChange: (scrollTimeSec) => {
-        setCursorTime(scrollTimeSec);
-        if (gridCtrlRef.current) {
+        syncCursorTimeUi(scrollTimeSec);
+        const now = performance.now();
+        if (gridCtrlRef.current && now - lastViewportUiSyncRef.current >= 70) {
+          lastViewportUiSyncRef.current = now;
           setViewportMetrics(gridCtrlRef.current.getViewportMetrics());
         }
       },
       onSeekPlayhead: (tSec) => {
-        setCursorTime(tSec);
+        syncCursorTimeUi(tSec, true);
       },
     });
 
@@ -704,7 +717,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
     let cancelled = false;
     let rafId = 0;
     let usingRealAudio = false;
-    let virtualTime = cursorTime;
+    let virtualTime = cursorTimeRef.current;
     let lastPerf = performance.now();
 
     const startPreview = async () => {
@@ -719,7 +732,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
       audioEngine.setMusicVolume(playbackVolume);
 
       if (decoded) {
-        audioEngine.playMusic(cursorTime, () => {
+        audioEngine.playMusic(cursorTimeRef.current, () => {
           if (!cancelled) {
             setMusicPreviewPlaying(false);
           }
@@ -734,10 +747,11 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         lastPerf = now;
 
         const t = usingRealAudio ? audioEngine.getCurrentTime() : (virtualTime += dt);
-        setCursorTime(t);
+        syncCursorTimeUi(t);
         gridCtrlRef.current?.setPlaybackTime(t, true);
 
         if (!usingRealAudio && t >= level.audio.durationSec) {
+          syncCursorTimeUi(t, true);
           setMusicPreviewPlaying(false);
           return;
         }
@@ -753,7 +767,11 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
       cancelled = true;
       cancelAnimationFrame(rafId);
       audioEngine.stopMusic();
-      gridCtrlRef.current?.setPlaybackTime(null, false);
+      syncCursorTimeUi(cursorTimeRef.current, true);
+      if (gridCtrlRef.current) {
+        gridCtrlRef.current.setPlaybackTime(null, false);
+        setViewportMetrics(gridCtrlRef.current.getViewportMetrics());
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [musicPreviewPlaying]);
@@ -831,7 +849,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
     void flushPendingAutosave().then(() => persistDocNow(currentDoc, true));
     setPlaytestSession({
       visualOnly,
-      startTimeSec: fromStart ? 0 : Math.max(0, cursorTime),
+      startTimeSec: fromStart ? 0 : Math.max(0, cursorTimeRef.current),
     });
   };
 
@@ -995,11 +1013,10 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
       }
       await switchToDocument(res.level);
       setConfigOpen(false);
-      notify(
-        res.importedAudioTitle
-          ? `Importado "${res.level.levelName}" con audio "${res.importedAudioTitle}"`
-          : `Importado "${res.level.levelName}" (.zip)`,
-      );
+      const baseMsg = res.importedAudioTitle
+        ? `Importado "${res.level.levelName}" con audio "${res.importedAudioTitle}"`
+        : `Importado "${res.level.levelName}" (.zip)`;
+      notify(res.warnings?.length ? `${baseMsg} · Aviso: ${res.warnings[0]}` : baseMsg);
     } finally {
       if (mountedRef.current) setZipBusy(false);
     }
@@ -1090,7 +1107,15 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         }`}
       >
         {/* 0. Compact Top Header */}
-        <header className="h-12 px-2 sm:px-3 flex items-center justify-between gap-2 bg-[#070b1e] border-b border-white/10 shrink-0">
+        <header
+          className="px-2 sm:px-3 flex items-center justify-between gap-2 bg-[#070b1e] border-b border-white/10 shrink-0"
+          style={{
+            paddingTop: 'var(--sat)',
+            paddingLeft: 'max(0.5rem, var(--sal))',
+            paddingRight: 'max(0.5rem, var(--sar))',
+            minHeight: 'calc(3rem + var(--sat))',
+          }}
+        >
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
@@ -1158,7 +1183,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         </header>
 
         {/* 1. Central Vertical 2D Grid + Floating Top-Right Actions + Right Vertical Scrollbar */}
-        <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        <div className="flex-1 min-h-0 flex relative overflow-hidden safe-area-x">
           {/* Central Grid Host */}
           <div className="flex-1 min-w-0 h-full relative bg-[#040713]">
             <canvas ref={gridCanvasRef} className="w-full h-full block touch-none" />
@@ -1460,6 +1485,10 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         <nav
           aria-label="Categorías de creación"
           className="h-11 shrink-0 bg-[#080d24] border-t border-white/10 flex items-center justify-between sm:justify-start gap-1 px-2 overflow-x-auto no-scrollbar"
+          style={{
+            paddingLeft: 'max(0.5rem, var(--sal))',
+            paddingRight: 'max(0.5rem, var(--sar))',
+          }}
         >
           {CREATOR_CATEGORY_TABS.map((tab) => {
             const active = mainTab === 'build' && categoryTab === tab.id;
@@ -1481,7 +1510,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         </nav>
 
         {/* 3. Contextual Tray (BUILD / EDIT / VIEW) + '>' scroll arrow */}
-        <div className="h-[92px] shrink-0 bg-[#060a1c] border-t border-white/10 relative flex items-center">
+        <div className="h-[92px] shrink-0 bg-[#060a1c] border-t border-white/10 relative flex items-center safe-area-x">
           <div
             ref={trayScrollRef}
             className="flex-1 h-full overflow-x-auto no-scrollbar flex items-center gap-2 px-2.5 pr-11"
@@ -1655,7 +1684,7 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
                   icon={ClipboardPaste}
                   disabled={snapshot.clipboardCount === 0}
                   onClick={() => {
-                    editorRef.current?.pasteAtTime(cursorTime);
+                    editorRef.current?.pasteAtTime(cursorTimeRef.current);
                     refreshSnapshot(true);
                   }}
                 />
@@ -1748,7 +1777,15 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         </div>
 
         {/* 4. Bottom 3-Mode Navigation Bar: BUILD · EDIT · VIEW */}
-        <footer className="h-[54px] shrink-0 bg-[#040714] border-t border-white/15 grid grid-cols-3">
+        <footer
+          className="shrink-0 bg-[#040714] border-t border-white/15 grid grid-cols-3"
+          style={{
+            paddingBottom: 'var(--sab)',
+            paddingLeft: 'var(--sal)',
+            paddingRight: 'var(--sar)',
+            minHeight: 'calc(3.375rem + var(--sab))',
+          }}
+        >
           {(
             [
               { id: 'build', label: 'BUILD', icon: Hammer },
@@ -1846,8 +1883,8 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
 
         {/* Repeat Pattern Modal */}
         {repeatModalOpen && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="w-full max-w-xs rounded-2xl bg-[#070b1e] border border-cyan-400/40 p-4 space-y-3 text-xs">
+          <div className="safe-area-all fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-xs max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#070b1e] border border-cyan-400/40 p-4 space-y-3 text-xs">
               <div className="font-display font-bold text-sm text-white">Repetir Patrón</div>
               <label className="block space-y-1">
                 <span className="text-slate-300">Cantidad de repeticiones</span>
@@ -1899,8 +1936,8 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
 
         {/* Confirmation Modal ONLY for Multi-Delete (>= 2 elements) */}
         {multiDeleteConfirmOpen && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="w-full max-w-xs rounded-2xl bg-[#070b1e] border border-rose-400/45 p-4 space-y-3 text-xs">
+          <div className="safe-area-all fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-xs max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#070b1e] border border-rose-400/45 p-4 space-y-3 text-xs">
               <div className="font-display font-bold text-sm text-white">
                 Eliminar {selectedObjects.length} elementos
               </div>
@@ -1929,10 +1966,10 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
 
         {/* Publish Modal */}
         {publishOpen && (
-          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="safe-area-all fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
             <form
               onSubmit={handlePublishSubmit}
-              className="w-full max-w-md rounded-2xl bg-[#070b1e] border border-fuchsia-400/45 p-4 space-y-3 text-xs"
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto beatflow-scroll rounded-2xl bg-[#070b1e] border border-fuchsia-400/45 p-4 space-y-3 text-xs"
             >
               <h3 className="font-display font-bold text-base text-white">
                 Publicar en Comunidad
@@ -2022,7 +2059,10 @@ export const BeatflowCreatorView: React.FC<BeatflowCreatorViewProps> = ({
         )}
 
         {toast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-[#0b132f] border border-cyan-400/55 text-cyan-100 text-xs font-semibold shadow-xl max-w-[90vw] text-center">
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-[#0b132f] border border-cyan-400/55 text-cyan-100 text-xs font-semibold shadow-xl max-w-[90vw] text-center"
+            style={{ top: 'calc(3.5rem + var(--sat))' }}
+          >
             {toast}
           </div>
         )}

@@ -488,12 +488,33 @@ export function loadSettings(): GameSettings {
   }
 }
 
-export function saveSettings(settings: GameSettings): void {
+let lastStorageQuotaWarning: string | null = null;
+
+export function getLastStorageQuotaWarning(): string | null {
+  return lastStorageQuotaWarning;
+}
+
+function safeSetLocalStorageItem(key: string, value: string, label: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore storage quota errors
+    localStorage.setItem(key, value);
+    if (lastStorageQuotaWarning?.includes(label)) {
+      lastStorageQuotaWarning = null;
+    }
+    return true;
+  } catch (err) {
+    const msg =
+      err instanceof DOMException && err.name === 'QuotaExceededError'
+        ? `Cuota de almacenamiento local alcanzada al guardar ${label}.`
+        : `No se pudo persistir ${label} en localStorage.`;
+    lastStorageQuotaWarning = msg;
+    console.warn(`[BeatflowStorage] ${msg}`, err);
+    return false;
   }
+}
+
+export function saveSettings(settings: GameSettings): void {
+  safeSetLocalStorageItem(SETTINGS_KEY, JSON.stringify(settings), 'ajustes');
 }
 
 export function buildModifierLabel(cfg: GenerationConfig): string {
@@ -521,12 +542,26 @@ export function buildVariantKey(cfg: GenerationConfig): string {
   return `${cfg.difficulty}_${cfg.laneCount}k_${modSig}`;
 }
 
+const MAX_LOCALSTORAGE_COVER_CHARS = 18_000;
+
 export function loadAllSongStats(): Record<string, SongStats> {
   try {
     const raw = localStorage.getItem(STATS_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Record<string, SongStats>;
-  } catch {
+    const parsed = JSON.parse(raw) as Record<string, SongStats>;
+    let compacted = false;
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (entry?.coverArtDataUrl && entry.coverArtDataUrl.length > MAX_LOCALSTORAGE_COVER_CHARS) {
+        parsed[id] = { ...entry, coverArtDataUrl: undefined };
+        compacted = true;
+      }
+    }
+    if (compacted) {
+      safeSetLocalStorageItem(STATS_KEY, JSON.stringify(parsed), 'estadísticas');
+    }
+    return parsed;
+  } catch (err) {
+    console.warn('[BeatflowStorage] Error leyendo estadísticas locales:', err);
     return {};
   }
 }
@@ -588,11 +623,18 @@ export function recordGameResult(params: {
     bestSeed: isNewVariantRecord ? params.seed : prevVar?.bestSeed ?? params.seed,
   };
 
+  // Never bloat localStorage STATS_KEY with raw/large Base64 covers; covers live in IndexedDB
+  const candidateCover = params.coverArtDataUrl ?? existing?.coverArtDataUrl;
+  const safeCompactCover =
+    candidateCover && candidateCover.length <= MAX_LOCALSTORAGE_COVER_CHARS
+      ? candidateCover
+      : undefined;
+
   const updated: SongStats = {
     songId: params.songId,
     title: params.title,
     artist: params.artist,
-    coverArtDataUrl: params.coverArtDataUrl ?? existing?.coverArtDataUrl,
+    coverArtDataUrl: safeCompactCover,
     bestScore: Math.max(previousBest, params.score),
     bestCombo: Math.max(existing?.bestCombo ?? 0, params.maxCombo),
     bestAccuracy: Math.max(existing?.bestAccuracy ?? 0, params.accuracy),
@@ -608,10 +650,14 @@ export function recordGameResult(params: {
   };
 
   all[params.songId] = updated;
-  try {
-    localStorage.setItem(STATS_KEY, JSON.stringify(all));
-  } catch {
-    // Ignore quota errors
+  if (!safeSetLocalStorageItem(STATS_KEY, JSON.stringify(all), 'récords')) {
+    // Strip all covers and retry so numerical records and stats are never lost on tight quota
+    for (const [id, entry] of Object.entries(all)) {
+      if (entry?.coverArtDataUrl) {
+        all[id] = { ...entry, coverArtDataUrl: undefined };
+      }
+    }
+    safeSetLocalStorageItem(STATS_KEY, JSON.stringify(all), 'récords');
   }
 
   return { isNewRecord, isNewVariantRecord, previousBest, updated };
@@ -634,11 +680,14 @@ export function loadSelectedSongId(): string | null {
 }
 
 export function saveSelectedSongId(id: string | null): void {
-  try {
-    if (id) localStorage.setItem(SELECTED_SONG_KEY, id);
-    else localStorage.removeItem(SELECTED_SONG_KEY);
-  } catch {
-    // Ignore
+  if (id) {
+    safeSetLocalStorageItem(SELECTED_SONG_KEY, id, 'canción seleccionada');
+  } else {
+    try {
+      localStorage.removeItem(SELECTED_SONG_KEY);
+    } catch {
+      // Ignore
+    }
   }
 }
 
@@ -651,10 +700,13 @@ export function loadTutorialCompleted(): boolean {
 }
 
 export function saveTutorialCompleted(completed: boolean): void {
-  try {
-    if (completed) localStorage.setItem(TUTORIAL_DONE_KEY, '1');
-    else localStorage.removeItem(TUTORIAL_DONE_KEY);
-  } catch {
-    // Ignore
+  if (completed) {
+    safeSetLocalStorageItem(TUTORIAL_DONE_KEY, '1', 'estado de tutorial');
+  } else {
+    try {
+      localStorage.removeItem(TUTORIAL_DONE_KEY);
+    } catch {
+      // Ignore
+    }
   }
 }

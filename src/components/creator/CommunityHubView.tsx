@@ -100,9 +100,15 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
   }, [query, diffFilter, sortBy, favoritesOnly]);
 
   useEffect(() => {
+    let alive = true;
+    void communityPlatform.hydrate().then(() => {
+      if (alive) refreshData();
+    });
     return () => {
+      alive = false;
       communityPlatform.stopTrackPreview();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handlePlayLevel = (entry: CommunityLevelEntry) => {
@@ -162,7 +168,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
   return (
     <div className="fixed inset-0 z-30 flex flex-col bg-[#050817] text-slate-100 overflow-hidden">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#080d24] border-b border-cyan-400/25 shrink-0">
+      <header
+        className="flex flex-wrap items-center justify-between gap-3 py-3 bg-[#080d24] border-b border-cyan-400/25 shrink-0"
+        style={{
+          paddingTop: 'calc(0.75rem + var(--sat))',
+          paddingLeft: 'max(1rem, var(--sal))',
+          paddingRight: 'max(1rem, var(--sar))',
+        }}
+      >
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -212,7 +225,13 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       </header>
 
       {/* Search & Filters Strip */}
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-[#070b1e] border-b border-white/10 shrink-0">
+      <div
+        className="flex flex-wrap items-center gap-2 py-2.5 bg-[#070b1e] border-b border-white/10 shrink-0"
+        style={{
+          paddingLeft: 'max(1rem, var(--sal))',
+          paddingRight: 'max(1rem, var(--sar))',
+        }}
+      >
         <div className="relative flex-1 min-w-[200px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -280,7 +299,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       </div>
 
       {/* Main Content Grid */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div
+        className="flex-1 overflow-y-auto beatflow-scroll py-4"
+        style={{
+          paddingLeft: 'max(1rem, var(--sal))',
+          paddingRight: 'max(1rem, var(--sar))',
+          paddingBottom: 'max(1rem, var(--sab))',
+        }}
+      >
         {tab === 'levels' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-w-6xl mx-auto">
             {levels.map((entry) => {
@@ -528,7 +554,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
 
       {/* Upload Authorized Track Modal */}
       {uploadTrackOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
+        <div className="safe-area-all fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
           <form
             onSubmit={handleUploadTrackSubmit}
             className="w-full max-w-md rounded-2xl bg-[#070b1e] border border-fuchsia-400/45 p-5 space-y-3 text-xs"
@@ -649,7 +675,7 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
 
       {/* Report / Moderation Modal */}
       {reportTarget && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
+        <div className="safe-area-all fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
           <div className="w-full max-w-sm rounded-2xl bg-[#070b1e] border border-rose-400/45 p-5 space-y-3 text-xs">
             <h3 className="font-display font-bold text-base text-white">
               Reportar "{reportTarget.name}"
@@ -703,7 +729,10 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
       )}
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#0b132f] border border-cyan-400/55 text-cyan-100 text-xs font-semibold shadow-xl">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#0b132f] border border-cyan-400/55 text-cyan-100 text-xs font-semibold shadow-xl"
+          style={{ bottom: 'calc(1.5rem + var(--sab))' }}
+        >
           {toast}
         </div>
       )}

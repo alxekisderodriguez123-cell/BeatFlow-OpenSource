@@ -93,8 +93,8 @@ export const EnvironmentPreviewModal: React.FC<EnvironmentPreviewModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/82 p-3 sm:p-5">
-      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#070b1e] border border-cyan-400/35 shadow-[0_0_48px_rgba(34,211,238,0.22)] overflow-hidden">
+    <div className="safe-area-all fixed inset-0 z-[70] flex items-center justify-center bg-black/82 p-3 sm:p-5">
+      <div className="w-full max-w-5xl max-h-[90dvh] flex flex-col rounded-2xl bg-[#070b1e] border border-cyan-400/35 shadow-[0_0_48px_rgba(34,211,238,0.22)] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

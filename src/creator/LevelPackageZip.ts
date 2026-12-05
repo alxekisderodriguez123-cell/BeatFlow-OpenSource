@@ -32,6 +32,10 @@ const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MAX_LEVEL_JSON_BYTES = 15 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 60 * 1024 * 1024;
 const ANDROID_EXPORT_DIR = 'beatflow_exports';
+// Multiple of 3 so each Base64 chunk has zero mid-stream '=' padding when appending
+const NATIVE_RAW_CHUNK_BYTES = 3 * 128 * 1024; // 384 KB raw -> 512 KB Base64
+const STALE_EXPORT_MAX_AGE_MS = 5 * 60_000;
+const POST_SHARE_CLEANUP_DELAY_MS = 180_000;
 
 const FORBIDDEN_ZIP_EXTENSIONS = new Set([
   '.js',
@@ -100,6 +104,10 @@ export interface BeatflowZipManifest {
   };
 }
 
+export interface BuildZipOptions {
+  output?: 'both' | 'blob' | 'uint8array';
+}
+
 export interface BuildZipResult {
   ok: boolean;
   zipBlob?: Blob;
@@ -123,6 +131,7 @@ export interface ImportZipResult {
   level?: BeatflowLevelDocument;
   manifest?: BeatflowZipManifest;
   importedAudioTitle?: string;
+  warnings?: string[];
   error?: string;
 }
 
@@ -201,13 +210,42 @@ export function isSafeZipEntryPath(entryPath: string): boolean {
 }
 
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  const CHUNK_SIZE = 0x8000;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
-    const slice = bytes.subarray(i, Math.min(i + CHUNK_SIZE, bytes.length));
-    parts.push(String.fromCharCode(...slice));
+  const SUB_CHUNK = 0x2000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += SUB_CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + SUB_CHUNK, bytes.length));
+    binary += String.fromCharCode(...slice);
   }
-  return btoa(parts.join(''));
+  return btoa(binary);
+}
+
+async function writeUint8ArrayToAndroidCache(tempPath: string, bytes: Uint8Array): Promise<string> {
+  const firstEnd = Math.min(NATIVE_RAW_CHUNK_BYTES, bytes.byteLength);
+  const firstChunk = bytes.subarray(0, firstEnd);
+  const writeResult = await Filesystem.writeFile({
+    path: tempPath,
+    data: uint8ArrayToBase64(firstChunk),
+    directory: Directory.Cache,
+    recursive: true,
+  });
+
+  for (let offset = firstEnd; offset < bytes.byteLength; offset += NATIVE_RAW_CHUNK_BYTES) {
+    const chunk = bytes.subarray(offset, Math.min(offset + NATIVE_RAW_CHUNK_BYTES, bytes.byteLength));
+    await Filesystem.appendFile({
+      path: tempPath,
+      data: uint8ArrayToBase64(chunk),
+      directory: Directory.Cache,
+    });
+  }
+
+  if (writeResult.uri) {
+    return writeResult.uri;
+  }
+  const uriRes = await Filesystem.getUri({
+    path: tempPath,
+    directory: Directory.Cache,
+  });
+  return uriRes.uri;
 }
 
 function isCancelError(err: unknown): boolean {
@@ -222,17 +260,27 @@ function isCancelError(err: unknown): boolean {
   );
 }
 
-async function cleanupStaleAndroidCacheExports(): Promise<void> {
+export async function cleanupStaleAndroidCacheExports(options?: {
+  maxAgeMs?: number;
+  keepLatest?: number;
+}): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  const maxAgeMs = options?.maxAgeMs ?? STALE_EXPORT_MAX_AGE_MS;
+  const keepLatest = options?.keepLatest ?? 1;
   try {
     const res = await Filesystem.readdir({
       path: ANDROID_EXPORT_DIR,
       directory: Directory.Cache,
     });
     const now = Date.now();
-    for (const entry of res.files) {
-      if (entry.type !== 'file') continue;
+    const filesNewestFirst = res.files
+      .filter((entry) => entry.type === 'file')
+      .sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+
+    for (let i = 0; i < filesNewestFirst.length; i++) {
+      const entry = filesNewestFirst[i];
       const ageMs = now - (entry.mtime || 0);
-      if (ageMs > 60_000 || res.files.length > 4) {
+      if (i >= keepLatest || ageMs > maxAgeMs) {
         await Filesystem.deleteFile({
           path: `${ANDROID_EXPORT_DIR}/${entry.name}`,
           directory: Directory.Cache,
@@ -244,7 +292,11 @@ async function cleanupStaleAndroidCacheExports(): Promise<void> {
   }
 }
 
-export async function buildLevelZipPackage(doc: BeatflowLevelDocument): Promise<BuildZipResult> {
+export async function buildLevelZipPackage(
+  doc: BeatflowLevelDocument,
+  options?: BuildZipOptions,
+): Promise<BuildZipResult> {
+  const outputMode = options?.output ?? 'both';
   const prepared = prepareLevelForSerialization(doc, { preserveUpdatedDate: true });
   const zip = new JSZip();
 
@@ -265,14 +317,6 @@ export async function buildLevelZipPackage(doc: BeatflowLevelDocument): Promise<
       };
     }
 
-    const rawBytes = new Uint8Array(await songData.blob.arrayBuffer());
-    if (rawBytes.byteLength === 0) {
-      return {
-        ok: false,
-        error: 'El archivo de audio vinculado está vacío y no puede empaquetarse.',
-      };
-    }
-
     const origFileName =
       songData.metadata?.fileName ||
       `${sanitizeBaseName(prepared.audio.title || 'audio', 'audio')}.mp3`;
@@ -284,11 +328,11 @@ export async function buildLevelZipPackage(doc: BeatflowLevelDocument): Promise<
     );
     audioZipPath = `audio/${safeAudioStem}.${audioExt}`;
     audioOriginalName = origFileName;
-    audioByteLength = rawBytes.byteLength;
+    audioByteLength = songData.blob.size;
     audioIncluded = true;
 
-    // Store raw original audio bytes with STORE compression (lossless, fast, zero re-encoding)
-    zip.file(audioZipPath, rawBytes, { compression: 'STORE' });
+    // Pass Blob directly to JSZip (STORE) to avoid an upfront duplicate full-audio Uint8Array buffer
+    zip.file(audioZipPath, songData.blob, { compression: 'STORE' });
   }
 
   const manifest: BeatflowZipManifest = {
@@ -329,17 +373,45 @@ export async function buildLevelZipPackage(doc: BeatflowLevelDocument): Promise<
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
   zip.file('level.json', serializeLevelDocumentJson(prepared));
 
+  const fileName = `${sanitizeBaseName(prepared.levelName, 'nivel_beatflow')}.zip`;
+
+  if (outputMode === 'blob') {
+    const zipBlob = await zip.generateAsync({
+      type: 'blob',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+    return {
+      ok: true,
+      zipBlob,
+      fileName,
+      manifest,
+    };
+  }
+
   const zipBytes = await zip.generateAsync({
     type: 'uint8array',
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   });
-  const zipArrayBuffer = zipBytes.buffer.slice(
-    zipBytes.byteOffset,
-    zipBytes.byteOffset + zipBytes.byteLength,
-  ) as ArrayBuffer;
+
+  if (outputMode === 'uint8array') {
+    return {
+      ok: true,
+      zipBytes,
+      fileName,
+      manifest,
+    };
+  }
+
+  const zipArrayBuffer =
+    zipBytes.byteOffset === 0 && zipBytes.byteLength === zipBytes.buffer.byteLength
+      ? (zipBytes.buffer as ArrayBuffer)
+      : (zipBytes.buffer.slice(
+          zipBytes.byteOffset,
+          zipBytes.byteOffset + zipBytes.byteLength,
+        ) as ArrayBuffer);
   const zipBlob = new Blob([zipArrayBuffer], { type: 'application/zip' });
-  const fileName = `${sanitizeBaseName(prepared.levelName, 'nivel_beatflow')}.zip`;
 
   return {
     ok: true,
@@ -353,37 +425,33 @@ export async function buildLevelZipPackage(doc: BeatflowLevelDocument): Promise<
 export async function exportLevelAsZipPackage(
   doc: BeatflowLevelDocument,
 ): Promise<ExportZipResult> {
-  const built = await buildLevelZipPackage(doc);
-  if (!built.ok || !built.zipBlob || !built.zipBytes || !built.fileName) {
+  const isNative = Capacitor.isNativePlatform();
+  let built: BuildZipResult | null = await buildLevelZipPackage(doc, {
+    output: isNative ? 'uint8array' : 'blob',
+  });
+
+  if (!built.ok || !built.fileName || (isNative ? !built.zipBytes : !built.zipBlob)) {
     return {
       ok: false,
       error: built.error ?? 'No se pudo construir el paquete ZIP del nivel.',
     };
   }
 
-  if (Capacitor.isNativePlatform()) {
-    await cleanupStaleAndroidCacheExports();
+  const exportFileName = built.fileName;
+
+  if (isNative) {
+    await cleanupStaleAndroidCacheExports({ maxAgeMs: STALE_EXPORT_MAX_AGE_MS, keepLatest: 1 });
 
     const uniqueName = `${sanitizeBaseName(doc.levelName, 'nivel')}_${Date.now().toString(36)}.zip`;
     const tempPath = `${ANDROID_EXPORT_DIR}/${uniqueName}`;
     let writtenUri = '';
 
     try {
-      const base64Data = uint8ArrayToBase64(built.zipBytes);
-      const writeResult = await Filesystem.writeFile({
-        path: tempPath,
-        data: base64Data,
-        directory: Directory.Cache,
-        recursive: true,
-      });
-      writtenUri = writeResult.uri;
-      if (!writtenUri) {
-        const uriRes = await Filesystem.getUri({
-          path: tempPath,
-          directory: Directory.Cache,
-        });
-        writtenUri = uriRes.uri;
-      }
+      const zipBytes = built.zipBytes!;
+      // Drop reference to BuildZipResult immediately after chunked disk write completes
+      built = null;
+      writtenUri = await writeUint8ArrayToAndroidCache(tempPath, zipBytes);
+
       if (!writtenUri) {
         return {
           ok: false,
@@ -407,20 +475,20 @@ export async function exportLevelAsZipPackage(
         dialogTitle: 'Compartir paquete de nivel (.zip)',
       });
 
-      // Keep FileProvider URI alive briefly while receiving app reads stream, then delete temp file
+      // Allow receiving Android target app ample time to finish reading FileProvider stream, then remove cache file
       if (typeof window !== 'undefined') {
         window.setTimeout(() => {
           void Filesystem.deleteFile({
             path: tempPath,
             directory: Directory.Cache,
           }).catch(() => {});
-        }, 60_000);
+        }, POST_SHARE_CLEANUP_DELAY_MS);
       }
 
       return {
         ok: true,
         platform: 'native',
-        fileName: built.fileName,
+        fileName: exportFileName,
         activityType: shareRes.activityType,
       };
     } catch (err) {
@@ -450,11 +518,12 @@ export async function exportLevelAsZipPackage(
     };
   }
 
-  const url = URL.createObjectURL(built.zipBlob);
+  const url = URL.createObjectURL(built.zipBlob!);
+  built = null;
   try {
     const a = document.createElement('a');
     a.href = url;
-    a.download = built.fileName;
+    a.download = exportFileName;
     a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
@@ -466,7 +535,7 @@ export async function exportLevelAsZipPackage(
   return {
     ok: true,
     platform: 'web',
-    fileName: built.fileName,
+    fileName: exportFileName,
   };
 }
 
@@ -483,11 +552,23 @@ export async function importLevelFromZipInput(
   input: File | Blob | ArrayBuffer | Uint8Array,
 ): Promise<ImportZipResult> {
   try {
-    let bytes: Uint8Array;
+    let zipSource: File | Blob | ArrayBuffer | Uint8Array;
     if (input instanceof Uint8Array) {
-      bytes = input;
+      if (input.byteLength === 0 || input.byteLength > MAX_ZIP_INPUT_BYTES) {
+        return { ok: false, error: 'El tamaño del paquete ZIP es inválido.' };
+      }
+      if (!hasZipMagicBytes(input)) {
+        return { ok: false, error: 'El archivo seleccionado no es un paquete ZIP válido.' };
+      }
+      zipSource = input;
     } else if (input instanceof ArrayBuffer) {
-      bytes = new Uint8Array(input);
+      if (input.byteLength === 0 || input.byteLength > MAX_ZIP_INPUT_BYTES) {
+        return { ok: false, error: 'El tamaño del paquete ZIP es inválido.' };
+      }
+      if (!hasZipMagicBytes(new Uint8Array(input, 0, Math.min(4, input.byteLength)))) {
+        return { ok: false, error: 'El archivo seleccionado no es un paquete ZIP válido.' };
+      }
+      zipSource = input;
     } else {
       if (input.size <= 0) {
         return { ok: false, error: 'El archivo seleccionado está vacío.' };
@@ -495,17 +576,15 @@ export async function importLevelFromZipInput(
       if (input.size > MAX_ZIP_INPUT_BYTES) {
         return { ok: false, error: 'El paquete ZIP supera el límite permitido (80 MB).' };
       }
-      bytes = new Uint8Array(await input.arrayBuffer());
+      const headerBuf = await input.slice(0, 4).arrayBuffer();
+      if (!hasZipMagicBytes(new Uint8Array(headerBuf))) {
+        return { ok: false, error: 'El archivo seleccionado no es un paquete ZIP válido.' };
+      }
+      // Pass Blob/File directly to JSZip to avoid an upfront duplicate full-file Uint8Array copy
+      zipSource = input;
     }
 
-    if (bytes.byteLength === 0 || bytes.byteLength > MAX_ZIP_INPUT_BYTES) {
-      return { ok: false, error: 'El tamaño del paquete ZIP es inválido.' };
-    }
-    if (!hasZipMagicBytes(bytes)) {
-      return { ok: false, error: 'El archivo seleccionado no es un paquete ZIP válido.' };
-    }
-
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await JSZip.loadAsync(zipSource);
     const entryNames = Object.keys(zip.files);
     if (entryNames.length === 0 || entryNames.length > 64) {
       return { ok: false, error: 'Estructura del paquete ZIP inválida.' };
@@ -594,7 +673,7 @@ export async function importLevelFromZipInput(
       };
     }
 
-    let importedDoc: BeatflowLevelDocument = structuredClone(deserialized.level);
+    let importedDoc: BeatflowLevelDocument = { ...deserialized.level };
     let importedAudioTitle: string | undefined;
 
     if (manifest.audio?.included) {
@@ -610,8 +689,8 @@ export async function importLevelFromZipInput(
         };
       }
 
-      const audioBytes = await audioEntry.async('uint8array');
-      if (audioBytes.byteLength === 0 || audioBytes.byteLength > MAX_AUDIO_BYTES) {
+      const audioBuffer = await audioEntry.async('arraybuffer');
+      if (audioBuffer.byteLength === 0 || audioBuffer.byteLength > MAX_AUDIO_BYTES) {
         return { ok: false, error: 'El archivo de audio dentro del ZIP está vacío o excede el límite permitido.' };
       }
 
@@ -621,10 +700,6 @@ export async function importLevelFromZipInput(
         `${sanitizeBaseName(importedDoc.audio.title || 'audio', 'audio')}.mp3`;
       const ext = extractExtension(fileName, manifest.audio.mimeType);
       const mimeType = resolveSafeAudioMime(manifest.audio.mimeType, ext);
-      const audioBuffer = audioBytes.buffer.slice(
-        audioBytes.byteOffset,
-        audioBytes.byteOffset + audioBytes.byteLength,
-      ) as ArrayBuffer;
       const audioBlob = new Blob([audioBuffer], { type: mimeType });
 
       const savedSong = await importAudioBlobToLibrary({
@@ -669,11 +744,13 @@ export async function importLevelFromZipInput(
       preserveUpdatedDate: true,
     });
 
+    const warnings = validation.warnings.map((w) => w.message);
     return {
       ok: true,
       level: saved,
       manifest,
       importedAudioTitle,
+      warnings: warnings.length > 0 ? warnings : undefined,
     };
   } catch {
     return {

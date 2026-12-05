@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Eye, Gamepad2, Pause, Play, RotateCcw } from 'lucide-react';
 import type { BeatflowScene, GameplaySnapshot } from '../../game/BeatflowScene';
 import type {
@@ -140,12 +140,13 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
   const appActiveRef = useRef(appActive);
   appActiveRef.current = appActive;
 
-  const triggerSysRef = useRef(new TriggerSystem());
-  const cameraCtrlRef = useRef(new CameraController(level.camera));
-  const effectCtrlRef = useRef(new EffectController());
-  const lightingRef = useRef(new MusicReactiveLighting());
+  const triggerSysRef = useRef<TriggerSystem | null>(null);
+  const cameraCtrlRef = useRef<CameraController | null>(null);
+  const effectCtrlRef = useRef<EffectController | null>(null);
+  const lightingRef = useRef<MusicReactiveLighting | null>(null);
   const virtualClockRef = useRef(startTimeSec);
   const judgmentCounterRef = useRef(0);
+  const glitchOffsetRef = useRef(0);
 
   const controlMode = useGameplayControlMode();
 
@@ -320,6 +321,8 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
       }
 
       let lastPerf = performance.now();
+      let lastFxPushMs = 0;
+      let wasFxActive = false;
       let lastBeatIdx = -1;
       const tickTriggers = (now: number) => {
         if (cancelled) return;
@@ -400,7 +403,33 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
             },
           });
 
-          setFxState(fx);
+          const hasOverlayFx =
+            (vs.cameraFx &&
+              (fx.blur > 0.02 ||
+                fx.invertColors > 0.05 ||
+                fx.colorGrading > 0.05 ||
+                fx.motionBlur > 0.05 ||
+                fx.vignette > 0.02 ||
+                fx.focus > 0.02 ||
+                fx.chromaticAberration > 0.04 ||
+                fx.glitch > 0.04 ||
+                fx.borderLightsAlpha > 0.02 ||
+                fx.screenFlash > 0.02)) ||
+            (vs.pulses && fx.activePulses.length > 0);
+
+          if (hasOverlayFx) {
+            if (!wasFxActive || now - lastFxPushMs >= 36) {
+              wasFxActive = true;
+              lastFxPushMs = now;
+              glitchOffsetRef.current =
+                fx.glitch > 0.05 ? Number((Math.sin(now * 0.08) * fx.glitch * 6).toFixed(1)) : 0;
+              setFxState(fx);
+            }
+          } else if (wasFxActive) {
+            wasFxActive = false;
+            glitchOffsetRef.current = 0;
+            setFxState(null);
+          }
         }
 
         rafId = requestAnimationFrame(tickTriggers);
@@ -549,6 +578,50 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
     setRestartToken((n) => n + 1);
   };
 
+  const playtestSong = useMemo(
+    () => ({
+      id: level.levelId,
+      title: level.levelName,
+      artist: level.authorName,
+      album: 'Creator Playtest',
+      fileName: `${level.levelId}.bfn`,
+      fileSize: 0,
+      duration: level.audio.durationSec,
+      palette: level.audio.palette,
+      addedAt: Date.parse(level.creationDate) || 0,
+      isFavorite: false,
+    }),
+    [
+      level.levelId,
+      level.levelName,
+      level.authorName,
+      level.audio.durationSec,
+      level.audio.palette,
+      level.creationDate,
+    ],
+  );
+
+  const handleHudLanePress = useCallback(
+    (lane: number) => {
+      scene?.handleLaneInput(lane);
+    },
+    [scene],
+  );
+
+  const handleHudLaneRelease = useCallback(
+    (lane: number) => {
+      scene?.handleLaneRelease(lane);
+    },
+    [scene],
+  );
+
+  const handleHudLaneSlideMove = useCallback(
+    (lane: number) => {
+      scene?.handleLaneSlideMove(lane);
+    },
+    [scene],
+  );
+
   // Compute CSS post-FX filter string from active Camera FX
   const showFx = viewSettings.cameraFx && fxState;
   const showPulses = viewSettings.pulses && fxState;
@@ -597,7 +670,7 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
             boxShadow: `inset ${(6 + fxState.glitch * 14).toFixed(1)}px 0 18px rgba(34,211,238,${Math.min(0.65, (fxState.chromaticAberration + fxState.glitch) * 0.45)}), inset -${(6 + fxState.glitch * 14).toFixed(1)}px 0 18px rgba(236,72,153,${Math.min(0.65, (fxState.chromaticAberration + fxState.glitch) * 0.45)})`,
             transform:
               fxState.glitch > 0.05
-                ? `translateX(${(Math.sin(performance.now() * 0.08) * fxState.glitch * 6).toFixed(1)}px)`
+                ? `translateX(${glitchOffsetRef.current}px)`
                 : undefined,
           }}
         />
@@ -700,24 +773,13 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
       {/* Gameplay HUD when Playable */}
       {!visualOnly && (
         <GameplayHud
-          song={{
-            id: level.levelId,
-            title: level.levelName,
-            artist: level.authorName,
-            album: 'Creator Playtest',
-            fileName: `${level.levelId}.bfn`,
-            fileSize: 0,
-            duration: level.audio.durationSec,
-            palette: level.audio.palette,
-            addedAt: Date.parse(level.creationDate) || Date.now(),
-            isFavorite: false,
-          }}
+          song={playtestSong}
           stats={liveStats}
           showVisualPanels={controlMode.showVisualPanels}
           externalPressedLanes={keyboardPressedLanes}
-          onLanePress={(lane) => scene?.handleLaneInput(lane)}
-          onLaneRelease={(lane) => scene?.handleLaneRelease(lane)}
-          onLaneSlideMove={(lane) => scene?.handleLaneSlideMove(lane)}
+          onLanePress={handleHudLanePress}
+          onLaneRelease={handleHudLaneRelease}
+          onLaneSlideMove={handleHudLaneSlideMove}
           onPause={togglePause}
         />
       )}
@@ -731,7 +793,13 @@ export const CreatorPlaytestOverlay: React.FC<CreatorPlaytestOverlayProps> = ({
       />
 
       {/* Top Creator Playtest Control Strip */}
-      <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#050818]/92 border border-cyan-400/45 shadow-2xl max-w-[96vw] overflow-x-auto no-scrollbar">
+      <div
+        className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#050818]/92 border border-cyan-400/45 shadow-2xl overflow-x-auto no-scrollbar"
+        style={{
+          top: 'calc(0.5rem + var(--sat))',
+          maxWidth: 'calc(100vw - 1rem - var(--sal) - var(--sar))',
+        }}
+      >
         <button
           type="button"
           onClick={onExit}
