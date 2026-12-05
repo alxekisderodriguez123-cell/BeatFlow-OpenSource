@@ -10,6 +10,11 @@
     --sar: env(safe-area-inset-right, 0px);
     --sab: env(safe-area-inset-bottom, 0px);
     --sal: env(safe-area-inset-left, 0px);
+    --bf-glass-bg: linear-gradient(155deg, rgba(14, 24, 58, 0.72) 0%, rgba(6, 10, 26, 0.84) 100%);
+    --bf-glass-bg-elevated: linear-gradient(145deg, rgba(20, 34, 76, 0.80) 0%, rgba(8, 13, 34, 0.90) 100%);
+    --bf-glass-bg-hero: linear-gradient(132deg, rgba(14, 116, 144, 0.62) 0%, rgba(55, 48, 163, 0.68) 48%, rgba(134, 25, 143, 0.64) 100%);
+    --bf-glass-border: rgba(125, 211, 252, 0.22);
+    --bf-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(34, 211, 238, 0.08);
   }
 
   html,
@@ -52,6 +57,37 @@
   padding-left: var(--sal);
   padding-right: var(--sar);
   min-height: calc(4rem + var(--sab));
+}
+
+/* Reusable Liquid Glass + Neon Aurora Surface Tokens (Android-optimized compositor surfaces) */
+.bf-liquid-glass {
+  background: var(--bf-glass-bg);
+  border: 1px solid var(--bf-glass-border);
+  box-shadow: var(--bf-glass-rim), 0 10px 28px -12px rgba(2, 6, 23, 0.85);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.bf-liquid-glass-elevated {
+  background: var(--bf-glass-bg-elevated);
+  border: 1px solid rgba(103, 232, 249, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(232, 121, 249, 0.14),
+    0 14px 34px -14px rgba(14, 165, 233, 0.32);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.bf-liquid-glass-hero {
+  background: var(--bf-glass-bg-hero);
+  border: 1px solid rgba(165, 243, 252, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(232, 121, 249, 0.28),
+    0 14px 36px -12px rgba(34, 211, 238, 0.36);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .font-display {
@@ -139,6 +175,49 @@ input[type="range"].beatflow-slider::-webkit-slider-thumb:active {
   }
 }
 
+@keyframes bf-glass-sheen {
+  0%,
+  58% {
+    opacity: 0;
+    transform: translate3d(-140%, 0, 0) skewX(-18deg);
+  }
+  70% {
+    opacity: 0.45;
+  }
+  92% {
+    opacity: 0.15;
+    transform: translate3d(240%, 0, 0) skewX(-18deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(240%, 0, 0) skewX(-18deg);
+  }
+}
+
+@keyframes bf-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+    opacity: 0.56;
+  }
+  50% {
+    transform: translate3d(3.5%, -3%, 0) scale(1.06);
+    opacity: 0.78;
+  }
+}
+
+@keyframes bf-aurora-drift-alt {
+  0%,
+  100% {
+    transform: translate3d(0%, 0%, 0) scale(1.02);
+    opacity: 0.48;
+  }
+  50% {
+    transform: translate3d(-3.5%, 2.5%, 0) scale(0.96);
+    opacity: 0.72;
+  }
+}
+
 @keyframes bf-spark-rise {
   0% {
     opacity: 0;
@@ -163,6 +242,18 @@ input[type="range"].beatflow-slider::-webkit-slider-thumb:active {
 
 .bf-scan-sheen {
   animation: bf-scan-sheen 4.4s ease-in-out infinite;
+}
+
+.bf-glass-sheen {
+  animation: bf-glass-sheen 9.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bf-aurora-drift {
+  animation: bf-aurora-drift 15s ease-in-out infinite;
+}
+
+.bf-aurora-drift-alt {
+  animation: bf-aurora-drift-alt 18s ease-in-out infinite;
 }
 
 @keyframes bf-tr-fade {
@@ -227,10 +318,35 @@ input[type="range"].beatflow-slider::-webkit-slider-thumb:active {
   transform: scale(0.975);
 }
 
+[data-motion="paused"] .bf-float-slow,
+[data-motion="paused"] .bf-scan-sheen,
+[data-motion="paused"] .bf-glass-sheen,
+[data-motion="paused"] .bf-aurora-drift,
+[data-motion="paused"] .bf-aurora-drift-alt,
+[data-motion="paused"] .bf-ambient-spark {
+  animation-play-state: paused !important;
+}
+
+[data-motion="reduced"] .bf-fade-up,
+[data-motion="reduced"] .bf-float-slow,
+[data-motion="reduced"] .bf-scan-sheen,
+[data-motion="reduced"] .bf-glass-sheen,
+[data-motion="reduced"] .bf-aurora-drift,
+[data-motion="reduced"] .bf-aurora-drift-alt,
+[data-motion="reduced"] .bf-ambient-spark,
+[data-motion="reduced"] .bf-tr-anim,
+[data-motion="reduced"] .bf-panel-enter {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bf-fade-up,
   .bf-float-slow,
   .bf-scan-sheen,
+  .bf-glass-sheen,
+  .bf-aurora-drift,
+  .bf-aurora-drift-alt,
+  .bf-ambient-spark,
   .bf-tr-anim,
   .bf-countdown-pop,
   .bf-panel-enter {

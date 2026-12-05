@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { MotionConfig, motion } from 'motion/react';
 import { BeatflowScene } from './game/BeatflowScene';
 import { VANILLA_ENVIRONMENT_THEMES } from './game/environments/environmentSelector';
 import {
@@ -46,8 +47,10 @@ import type {
   LaneCount,
   LiveGameplayStats,
   NoteShape,
+  SceneTransitionType,
   ScreenRoute,
   SongMetadata,
+  SongPalette,
 } from './types/game';
 import { MainMenu } from './components/MainMenu';
 import { MusicLibrary } from './components/MusicLibrary';
@@ -61,12 +64,22 @@ import { OnboardingTutorialModal } from './components/OnboardingTutorialModal';
 import { CountdownOverlay } from './components/CountdownOverlay';
 import { IntroVideoScreen } from './components/IntroVideoScreen';
 import { LoadingScreen } from './components/LoadingScreen';
+import { SceneTransitionOverlay } from './components/SceneTransitionOverlay';
+import {
+  resolveTransitionPalette,
+  type SceneTransitionRequest,
+} from './game/transitions/SceneTransitionEngine';
 import { BeatflowCreatorView } from './components/creator/BeatflowCreatorView';
 import { CommunityHubView } from './components/creator/CommunityHubView';
 import type { BeatflowLevelDocument } from './types/creator';
 import { useGameplayControlMode } from './utils/deviceControls';
 
 type BootPhase = 'intro' | 'loading' | 'ready';
+type ScreenMotionMode = 'forward' | 'back' | 'zoom' | 'fade';
+
+interface ActiveOverlayTransition extends SceneTransitionRequest {
+  direction?: 'forward' | 'back';
+}
 
 function pickRandomEnvironmentTheme(exclude?: EnvironmentTheme): EnvironmentTheme {
   const pool = exclude
@@ -179,7 +192,8 @@ export default function App() {
   const [countdownMode, setCountdownMode] = useState<'start' | 'resume' | null>(null);
   const [inGameSettingsOpen, setInGameSettingsOpen] = useState(false);
   const [gameResult, setGameResult] = useState<GameResult | null>(null);
-  const [transitionVeil, setTransitionVeil] = useState(false);
+  const [activeTransition, setActiveTransition] = useState<ActiveOverlayTransition | null>(null);
+  const [screenMotionMode, setScreenMotionMode] = useState<ScreenMotionMode>('fade');
   const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => !loadTutorialCompleted());
   const [tutorialTheme, setTutorialTheme] = useState<EnvironmentTheme>(() =>
     pickRandomEnvironmentTheme(),
@@ -196,6 +210,12 @@ export default function App() {
   const judgmentCounterRef = useRef(0);
   const appActiveRef = useRef(appActive);
   appActiveRef.current = appActive;
+  const screenRef = useRef<ScreenRoute>(screen);
+  screenRef.current = screen;
+  const transitionSeqRef = useRef(0);
+  const transitionTimerRef = useRef<number | null>(null);
+  const navLockUntilRef = useRef(0);
+  const previousScreenRef = useRef<ScreenRoute>('menu');
 
   useEffect(() => {
     activeSongRef.current = activeSong;
@@ -350,6 +370,9 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
       menuAmbientAudio.dispose();
     };
   }, []);
@@ -362,6 +385,129 @@ export default function App() {
   };
 
   const selectedSong = songs.find((s) => s.id === selectedSongId) ?? songs[0] ?? null;
+
+  const triggerVisualTransition = useCallback(
+    (
+      type: SceneTransitionType,
+      options?: {
+        durationMs?: number;
+        direction?: 'forward' | 'back';
+        theme?: EnvironmentTheme;
+        palette?: SongPalette;
+      },
+    ) => {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
+      const reduced = settings.cameraConfig.reducedMotion;
+      const durationMs = reduced
+        ? Math.min(options?.durationMs ?? 240, 240)
+        : (options?.durationMs ?? 360);
+      const palette = resolveTransitionPalette(
+        options?.theme,
+        options?.palette ?? activeSongRef.current?.palette ?? selectedSong?.palette,
+      );
+      const id = ++transitionSeqRef.current;
+      setActiveTransition({
+        id,
+        type,
+        durationMs,
+        primaryColor: palette.primaryColor,
+        secondaryColor: palette.secondaryColor,
+        accentColor: palette.accentColor,
+        reducedFlash: Boolean(settings.visualsConfig?.reducedFlash),
+        direction: options?.direction ?? 'forward',
+      });
+      transitionTimerRef.current = window.setTimeout(() => {
+        setActiveTransition((cur) => (cur?.id === id ? null : cur));
+        transitionTimerRef.current = null;
+      }, durationMs + 40);
+    },
+    [
+      settings.cameraConfig.reducedMotion,
+      settings.visualsConfig?.reducedFlash,
+      selectedSong?.palette,
+    ],
+  );
+
+  const navigateToScreen = useCallback(
+    (
+      target: ScreenRoute,
+      options?: {
+        force?: boolean;
+        silent?: boolean;
+        customTransition?: SceneTransitionType;
+        theme?: EnvironmentTheme;
+        palette?: SongPalette;
+      },
+    ) => {
+      const from = screenRef.current;
+      const now = performance.now();
+      if (!options?.force) {
+        if (from === target || now < navLockUntilRef.current) {
+          return;
+        }
+      }
+      navLockUntilRef.current = now + 180;
+      previousScreenRef.current = from;
+
+      let trType: SceneTransitionType = 'fade';
+      let durationMs = 320;
+      let direction: 'forward' | 'back' = 'forward';
+      let motionMode: ScreenMotionMode = 'fade';
+
+      if (target === 'playing') {
+        trType = 'portal';
+        durationMs = 460;
+        motionMode = 'zoom';
+      } else if (from === 'playing' && target === 'menu') {
+        trType = 'fade';
+        durationMs = 360;
+        motionMode = 'fade';
+      } else if (target === 'creator') {
+        trType = 'zoom';
+        durationMs = 380;
+        motionMode = 'zoom';
+      } else if (from === 'creator' && target === 'menu') {
+        trType = 'fade';
+        durationMs = 320;
+        direction = 'back';
+        motionMode = 'back';
+      } else if (from === 'menu' && target !== 'menu') {
+        trType = 'slide';
+        durationMs = 330;
+        direction = 'forward';
+        motionMode = 'forward';
+      } else if (from !== 'menu' && target === 'menu') {
+        trType = 'slide';
+        durationMs = 300;
+        direction = 'back';
+        motionMode = 'back';
+      } else {
+        trType = 'color_shift';
+        durationMs = 340;
+        motionMode = 'fade';
+      }
+
+      if (options?.customTransition) {
+        trType = options.customTransition;
+      }
+
+      if (!options?.silent) {
+        audioEngine.playUiTick();
+      }
+      setScreenMotionMode(motionMode);
+      triggerVisualTransition(trType, {
+        durationMs,
+        direction,
+        theme: options?.theme,
+        palette: options?.palette,
+      });
+      setScreen(target);
+    },
+    [triggerVisualTransition],
+  );
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
@@ -590,9 +736,21 @@ export default function App() {
 
       setSetupSong(null);
       menuAmbientAudio.exitToGameplay();
-      setTransitionVeil(true);
-      window.setTimeout(() => setTransitionVeil(false), 460);
-      setScreen('playing');
+      if (screenRef.current === 'playing') {
+        triggerVisualTransition('flash', {
+          durationMs: 340,
+          theme: resolvedEnv,
+          palette: resolvedSong.palette,
+        });
+      } else {
+        navigateToScreen('playing', {
+          force: true,
+          silent: true,
+          customTransition: 'portal',
+          theme: resolvedEnv,
+          palette: resolvedSong.palette,
+        });
+      }
 
       sceneRef.current?.updateSettings(nextSettings);
       sceneRef.current?.startLevel(
@@ -729,10 +887,8 @@ export default function App() {
     setInGameSettingsOpen(false);
     setGameResult(null);
     setActiveLevel(null);
-    setTransitionVeil(true);
-    window.setTimeout(() => setTransitionVeil(false), 380);
-    setScreen('menu');
-  }, []);
+    navigateToScreen('menu', { force: true, silent: true, customTransition: 'fade' });
+  }, [navigateToScreen]);
 
   const handleRetry = useCallback(
     (useNewSeed: boolean) => {
@@ -798,7 +954,7 @@ export default function App() {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           if (selectedSong) setSetupSong(selectedSong);
-          else setScreen('music');
+          else navigateToScreen('music');
         }
       }
     };
@@ -843,7 +999,7 @@ export default function App() {
     if (selectedSong) {
       setSetupSong(selectedSong);
     } else {
-      setScreen('music');
+      navigateToScreen('music', { silent: true });
     }
   };
 
@@ -881,16 +1037,25 @@ export default function App() {
   };
 
   const handleOpenTutorialFromSettings = () => {
-    audioEngine.playUiTick();
     const nextTheme = pickRandomEnvironmentTheme();
     setTutorialTheme(nextTheme);
-    setScreen('menu');
+    navigateToScreen('menu');
     setTutorialOpen(true);
     sceneRef.current?.setPalette(getPresetById(getPresetForTheme(nextTheme)).palette);
     sceneRef.current?.setEnvironment(nextTheme, `TUTORIAL-${Date.now()}`);
   };
 
+  const screenEnterInitial =
+    screenMotionMode === 'forward'
+      ? { opacity: 0, x: 24 }
+      : screenMotionMode === 'back'
+        ? { opacity: 0, x: -24 }
+        : screenMotionMode === 'zoom'
+          ? { opacity: 0, scale: 0.97 }
+          : { opacity: 0 };
+
   return (
+    <MotionConfig reducedMotion={settings.cameraConfig.reducedMotion ? 'always' : 'user'}>
     <div className="relative w-full h-full overflow-hidden bg-[#050714] select-none">
       {/* Isolated 2.5D Canvas Mount (hidden and suspended when screen does not need stage) */}
       <div
@@ -902,103 +1067,137 @@ export default function App() {
         }
       />
 
-      {/* Lightweight non-blocking luminous transition veil */}
-      <div
-        className={`pointer-events-none fixed inset-0 z-40 bg-[#050819] transition-opacity duration-500 ${
-          transitionVeil ? 'opacity-65' : 'opacity-0'
-        }`}
+      {/* Unified GPU-Composited Route Transition Overlay */}
+      <SceneTransitionOverlay
+        transition={activeTransition}
+        reducedMotion={settings.cameraConfig.reducedMotion}
+        zIndexClass="z-[60]"
       />
 
       {/* Error Toast */}
       {errorToast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-rose-950/95 border border-rose-400/50 text-rose-100 text-xs sm:text-sm font-medium shadow-lg max-w-[90vw] text-center">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-2xl bg-rose-950/95 border border-rose-400/50 text-rose-100 text-xs sm:text-sm font-medium shadow-lg max-w-[90vw] text-center"
+          style={{ top: 'calc(1rem + var(--sat))' }}
+        >
           {errorToast}
         </div>
       )}
 
-      {/* Screens (strictly gated behind bootPhase === 'ready' so menu never shows during intro/loading) */}
-      {bootPhase === 'ready' && screen === 'menu' && (
-        <MainMenu
-          bestScore={bestScore}
-          selectedSong={selectedSong}
-          songCount={songs.length}
-          menuAmbientConfig={settings.menuAmbientConfig}
-          reducedMotion={settings.cameraConfig.reducedMotion}
-          onPlayClick={handleMainPlayClick}
-          onOpenTutorial={() => {
-            audioEngine.playUiTick();
-            const nextTheme = pickRandomEnvironmentTheme();
-            setTutorialTheme(nextTheme);
-            setTutorialOpen(true);
-            sceneRef.current?.setPalette(getPresetById(getPresetForTheme(nextTheme)).palette);
-            sceneRef.current?.setEnvironment(nextTheme, `TUTORIAL-${Date.now()}`);
-          }}
-          onToggleMenuMusic={() => {
-            audioEngine.playUiTick();
-            handleUpdateSettings({
-              ...settings,
-              menuAmbientConfig: {
-                ...settings.menuAmbientConfig,
-                musicEnabled: !settings.menuAmbientConfig.musicEnabled,
-              },
-            });
-          }}
-          onParallaxChange={(nx, ny) => sceneRef.current?.setMenuParallax(nx, ny)}
-          onNavigate={(s) => {
-            audioEngine.playUiTick();
-            setScreen(s);
-          }}
-        />
+      {/* Main Menu kept mounted post-boot to preserve selection state & avoid DOM rebuild */}
+      {bootPhase === 'ready' && (
+        <motion.div
+          className={
+            screen === 'menu'
+              ? 'fixed inset-0 z-10'
+              : 'fixed inset-0 z-0 opacity-0 pointer-events-none invisible'
+          }
+          initial={false}
+          animate={
+            screen === 'menu'
+              ? { opacity: 1, x: 0, scale: 1 }
+              : {
+                  opacity: 0,
+                  x: screenMotionMode === 'forward' ? -16 : 0,
+                  scale: 0.99,
+                }
+          }
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          aria-hidden={screen !== 'menu'}
+        >
+          <MainMenu
+            bestScore={bestScore}
+            selectedSong={selectedSong}
+            songCount={songs.length}
+            menuAmbientConfig={settings.menuAmbientConfig}
+            reducedMotion={settings.cameraConfig.reducedMotion}
+            appActive={appActive}
+            isActiveScreen={screen === 'menu'}
+            onPlayClick={handleMainPlayClick}
+            onOpenTutorial={() => {
+              audioEngine.playUiTick();
+              const nextTheme = pickRandomEnvironmentTheme();
+              setTutorialTheme(nextTheme);
+              setTutorialOpen(true);
+              sceneRef.current?.setPalette(getPresetById(getPresetForTheme(nextTheme)).palette);
+              sceneRef.current?.setEnvironment(nextTheme, `TUTORIAL-${Date.now()}`);
+            }}
+            onToggleMenuMusic={() => {
+              audioEngine.playUiTick();
+              handleUpdateSettings({
+                ...settings,
+                menuAmbientConfig: {
+                  ...settings.menuAmbientConfig,
+                  musicEnabled: !settings.menuAmbientConfig.musicEnabled,
+                },
+              });
+            }}
+            onParallaxChange={(nx, ny) => sceneRef.current?.setMenuParallax(nx, ny)}
+            onNavigate={(s) => navigateToScreen(s)}
+          />
+        </motion.div>
       )}
 
       {bootPhase === 'ready' && screen === 'music' && (
-        <MusicLibrary
-          songs={songs}
-          selectedSongId={selectedSong?.id ?? null}
-          importing={importing}
-          importProgressText={importProgressText}
-          appActive={appActive}
-          onImportFiles={handleImportFiles}
-          onSelectSong={handleSelectSong}
-          onPlaySongSetup={(song) => {
-            audioEngine.playUiTick();
-            setSelectedSongId(song.id);
-            saveSelectedSongId(song.id);
-            setSetupSong(song);
-          }}
-          onToggleFavorite={handleToggleFavorite}
-          onRemoveSong={handleRemoveSong}
-          onNavigate={(s) => {
-            audioEngine.playUiTick();
-            setScreen(s);
-          }}
-        />
+        <motion.div
+          key="screen-music"
+          initial={screenEnterInitial}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-30"
+        >
+          <MusicLibrary
+            songs={songs}
+            selectedSongId={selectedSong?.id ?? null}
+            importing={importing}
+            importProgressText={importProgressText}
+            appActive={appActive}
+            onImportFiles={handleImportFiles}
+            onSelectSong={handleSelectSong}
+            onPlaySongSetup={(song) => {
+              audioEngine.playUiTick();
+              setSelectedSongId(song.id);
+              saveSelectedSongId(song.id);
+              setSetupSong(song);
+            }}
+            onToggleFavorite={handleToggleFavorite}
+            onRemoveSong={handleRemoveSong}
+            onNavigate={(s) => navigateToScreen(s)}
+          />
+        </motion.div>
       )}
 
       {bootPhase === 'ready' && screen === 'records' && (
-        <RecordsView
-          songs={songs}
-          onNavigate={(s) => {
-            audioEngine.playUiTick();
-            setScreen(s);
-          }}
-        />
+        <motion.div
+          key="screen-records"
+          initial={screenEnterInitial}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-30"
+        >
+          <RecordsView
+            songs={songs}
+            onNavigate={(s) => navigateToScreen(s)}
+          />
+        </motion.div>
       )}
 
       {bootPhase === 'ready' && screen === 'settings' && (
-        <SettingsView
-          settings={settings}
-          onUpdateSettings={handleUpdateSettings}
-          onBack={() => {
-            audioEngine.playUiTick();
-            setScreen('menu');
-          }}
-          onNavigate={(s) => {
-            audioEngine.playUiTick();
-            setScreen(s);
-          }}
-          onOpenTutorial={handleOpenTutorialFromSettings}
-        />
+        <motion.div
+          key="screen-settings"
+          initial={screenEnterInitial}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-30"
+        >
+          <SettingsView
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onBack={() => navigateToScreen('menu')}
+            onNavigate={(s) => navigateToScreen(s)}
+            onOpenTutorial={handleOpenTutorialFromSettings}
+          />
+        </motion.div>
       )}
 
       {screen === 'creator' && (
@@ -1011,33 +1210,35 @@ export default function App() {
           appActive={appActive}
           onPlaytestActiveChange={setCreatorPlaytestActive}
           onBack={() => {
-            audioEngine.playUiTick();
             setCreatorInitialLevel(null);
             setCreatorAutoPlaytest(false);
             setCreatorPlaytestActive(false);
-            setScreen('menu');
+            navigateToScreen('menu');
           }}
           onOpenCommunity={() => {
-            audioEngine.playUiTick();
             setCreatorPlaytestActive(false);
-            setScreen('community');
+            navigateToScreen('community');
           }}
         />
       )}
 
       {screen === 'community' && (
-        <CommunityHubView
-          onBack={() => {
-            audioEngine.playUiTick();
-            setScreen('menu');
-          }}
-          onOpenInCreator={(level, startPlaytest = false) => {
-            audioEngine.playUiTick();
-            setCreatorInitialLevel(level);
-            setCreatorAutoPlaytest(startPlaytest);
-            setScreen('creator');
-          }}
-        />
+        <motion.div
+          key="screen-community"
+          initial={screenEnterInitial}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-30"
+        >
+          <CommunityHubView
+            onBack={() => navigateToScreen('menu')}
+            onOpenInCreator={(level, startPlaytest = false) => {
+              setCreatorInitialLevel(level);
+              setCreatorAutoPlaytest(startPlaytest);
+              navigateToScreen('creator');
+            }}
+          />
+        </motion.div>
       )}
 
       {/* Gameplay HUD */}
@@ -1164,5 +1365,6 @@ export default function App() {
         />
       )}
     </div>
+    </MotionConfig>
   );
 }

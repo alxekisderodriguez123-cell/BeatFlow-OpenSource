@@ -2,7 +2,8 @@ import React from 'react';
 import type { SceneTransitionRequest } from '../game/transitions/SceneTransitionEngine';
 
 interface SceneTransitionOverlayProps {
-  transition: SceneTransitionRequest | null;
+  transition: (SceneTransitionRequest & { direction?: 'forward' | 'back' }) | null;
+  reducedMotion?: boolean;
   zIndexClass?: string;
 }
 
@@ -12,21 +13,32 @@ interface SceneTransitionOverlayProps {
  */
 export const SceneTransitionOverlay: React.FC<SceneTransitionOverlayProps> = ({
   transition,
+  reducedMotion = false,
   zIndexClass = 'z-40',
 }) => {
   if (!transition) return null;
 
-  const { id, type, durationMs, primaryColor, secondaryColor, accentColor, reducedFlash } =
-    transition;
-  const dur = `${Math.max(240, Math.min(2400, durationMs))}ms`;
-  const flashPeak = reducedFlash ? '0.26' : '0.58';
+  const {
+    id,
+    type,
+    durationMs,
+    primaryColor,
+    secondaryColor,
+    accentColor,
+    reducedFlash,
+    direction = 'forward',
+  } = transition;
+  const effectiveType = reducedMotion ? 'fade' : type;
+  const dur = `${Math.max(200, Math.min(2400, reducedMotion ? Math.min(durationMs, 260) : durationMs))}ms`;
+  const flashPeak = reducedFlash ? '0.26' : '0.54';
 
-  if (type === 'slide') {
+  if (effectiveType === 'slide') {
     return (
       <div
         key={id}
         aria-hidden="true"
         className={`pointer-events-none fixed inset-0 ${zIndexClass} overflow-hidden`}
+        style={direction === 'back' ? { transform: 'scaleX(-1)' } : undefined}
       >
         <div
           className="bf-tr-anim absolute inset-y-0 -inset-x-12"
@@ -40,7 +52,7 @@ export const SceneTransitionOverlay: React.FC<SceneTransitionOverlayProps> = ({
     );
   }
 
-  if (type === 'zoom') {
+  if (effectiveType === 'zoom') {
     return (
       <div
         key={id}
@@ -61,7 +73,7 @@ export const SceneTransitionOverlay: React.FC<SceneTransitionOverlayProps> = ({
     );
   }
 
-  if (type === 'portal') {
+  if (effectiveType === 'portal') {
     return (
       <div
         key={id}
@@ -84,7 +96,7 @@ export const SceneTransitionOverlay: React.FC<SceneTransitionOverlayProps> = ({
     );
   }
 
-  if (type === 'flash') {
+  if (effectiveType === 'flash') {
     return (
       <div
         key={id}
@@ -106,7 +118,7 @@ export const SceneTransitionOverlay: React.FC<SceneTransitionOverlayProps> = ({
     );
   }
 
-  if (type === 'color_shift') {
+  if (effectiveType === 'color_shift') {
     return (
       <div
         key={id}
